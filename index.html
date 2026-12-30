@@ -1,0 +1,2552 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>Apex VR Racing — Meta Quest WebXR</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;900&display=swap" rel="stylesheet" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.164.1/build/three.module.js"
+      }
+    }
+  </script>
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #dbeafe;
+      font-family: 'Cairo', sans-serif;
+    }
+    #viewport {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .glass-panel {
+      background: rgba(15, 23, 42, 0.84);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+    }
+    .vr-primary-btn {
+      background: linear-gradient(135deg, #0284c7 0%, #2563eb 50%, #0ea5e9 100%);
+      box-shadow: 0 10px 28px rgba(14, 165, 233, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+      transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
+    }
+    .vr-primary-btn:hover:not(:disabled) {
+      transform: translateY(-2px);
+      filter: brightness(1.08);
+      box-shadow: 0 14px 32px rgba(14, 165, 233, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+    }
+    .vr-primary-btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+    .desktop-btn {
+      background: rgba(30, 41, 59, 0.9);
+      border: 1px solid rgba(148, 163, 184, 0.32);
+      transition: background 0.15s ease, transform 0.15s ease;
+    }
+    .desktop-btn:hover {
+      background: rgba(51, 65, 85, 0.95);
+      transform: translateY(-1px);
+    }
+    #impact-vignette {
+      pointer-events: none;
+      position: fixed;
+      inset: 0;
+      z-index: 18;
+      background: radial-gradient(ellipse at center, transparent 58%, rgba(239, 68, 68, 0.45) 100%);
+      opacity: 0;
+      transition: opacity 0.12s ease-out;
+    }
+    @keyframes popScale {
+      0% { transform: scale(0.5); opacity: 0; }
+      65% { transform: scale(1.1); opacity: 1; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    .countdown-anim {
+      animation: popScale 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+    }
+  </style>
+</head>
+<body>
+  <div id="viewport"></div>
+  <div id="impact-vignette"></div>
+
+  <!-- شريط قياس الأداء الفوري (FPS / ms) -->
+  <div id="telemetry-bar" class="fixed top-3 left-3 z-30 glass-panel text-white px-3.5 py-1.5 rounded-full text-xs flex items-center gap-2.5 shadow-lg" dir="ltr">
+    <span id="perf-dot" class="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]"></span>
+    <span id="fps-val" class="font-bold text-emerald-300">90 FPS</span>
+    <span class="text-slate-400">•</span>
+    <span id="ms-val" class="text-sky-200">11.1 ms</span>
+    <span class="text-slate-400">•</span>
+    <span id="xr-badge" class="text-slate-200 font-semibold">WebXR Ready</span>
+  </div>
+
+  <!-- أزرار التحكم السريعة أثناء اللعب على الحاسوب -->
+  <div id="desktop-hud" class="fixed inset-0 pointer-events-none z-20 hidden">
+    <div class="fixed top-3 right-3 flex flex-wrap gap-2 pointer-events-auto">
+      <button id="btn-hud-vr" class="vr-primary-btn text-white text-xs font-black px-3.5 py-2 rounded-xl cursor-pointer hidden">
+        دخول VR
+      </button>
+      <button id="btn-hud-weather" class="glass-panel hover:bg-slate-800 text-sky-200 text-xs font-bold px-3.5 py-2 rounded-xl cursor-pointer">
+        الطقس: مشمس (V)
+      </button>
+      <button id="btn-hud-music" class="glass-panel hover:bg-slate-800 text-emerald-200 text-xs font-bold px-3.5 py-2 rounded-xl cursor-pointer">
+        الموسيقى: شغالة (M)
+      </button>
+      <button id="btn-hud-mute" class="glass-panel hover:bg-slate-800 text-slate-200 text-xs font-bold px-3.5 py-2 rounded-xl cursor-pointer">
+        الصوت: شغال
+      </button>
+      <button id="btn-hud-restart" class="glass-panel hover:bg-slate-800 text-amber-200 text-xs font-bold px-3.5 py-2 rounded-xl cursor-pointer">
+        إعادة (R)
+      </button>
+    </div>
+
+    <!-- إشعار نقاط التفتيش -->
+    <div id="toast-box" class="fixed top-20 left-1/2 -translate-x-1/2 opacity-0 transition-opacity duration-300">
+      <div class="glass-panel text-sky-100 font-black text-sm px-5 py-2 rounded-full border-sky-400/50 shadow-xl">
+        <span id="toast-text">Checkpoint</span>
+      </div>
+    </div>
+
+    <!-- شريط اختصارات لوحة المفاتيح -->
+    <div class="fixed bottom-3 left-1/2 -translate-x-1/2 glass-panel text-slate-100 text-xs px-4 py-1.5 rounded-full flex items-center gap-3 pointer-events-auto max-w-[95vw] overflow-x-auto whitespace-nowrap">
+      <span><b class="text-sky-300">W/S أو ↑/↓</b> غاز/بريك</span>
+      <span>•</span>
+      <span><b class="text-sky-300">A/D أو ←/→</b> توجيه</span>
+      <span>•</span>
+      <span><b class="text-amber-300">Space/Shift</b> نيترو</span>
+      <span>•</span>
+      <span><b class="text-sky-300">V</b> طقس</span>
+      <span>•</span>
+      <span><b class="text-sky-300">M</b> موسيقى</span>
+      <span>•</span>
+      <span><b class="text-sky-300">R</b> إعادة</span>
+    </div>
+  </div>
+
+  <!-- العد التنازلي 3-2-1-GO -->
+  <div id="countdown-layer" class="fixed inset-0 z-30 flex items-center justify-center pointer-events-none hidden">
+    <div id="countdown-num" class="text-8xl md:text-9xl font-black text-white drop-shadow-[0_6px_28px_rgba(2,132,199,0.8)]">3</div>
+  </div>
+
+  <!-- شاشة البداية الاحترافية (دعم Meta Quest VR + Desktop) -->
+  <div id="menu-overlay" class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/45 backdrop-blur-md p-4">
+    <div class="glass-panel rounded-3xl max-w-xl w-full p-6 md:p-7 text-center shadow-2xl">
+      <div class="inline-flex items-center gap-2 bg-sky-500/15 border border-sky-400/35 text-sky-300 text-xs font-bold px-3.5 py-1 rounded-full mb-3">
+        <span>Meta Quest WebXR</span>
+        <span>•</span>
+        <span>Clean Architecture</span>
+        <span>•</span>
+        <span>90/120Hz</span>
+      </div>
+
+      <h1 class="text-3xl md:text-4xl font-black text-white tracking-tight mb-1">APEX VR RACING</h1>
+      <p class="text-sky-300 font-bold text-sm mb-4">سباق الواقع الافتراضي النهاري — مصمم خصيصاً لنظارات Meta Quest</p>
+
+      <!-- أزرار الدخول الرئيسية -->
+      <div class="flex flex-col sm:flex-row gap-3 mb-4">
+        <button id="btn-enter-vr" class="vr-primary-btn flex-1 py-3.5 px-5 rounded-2xl text-white font-black text-base cursor-pointer flex items-center justify-center gap-2">
+          <span>🥽</span>
+          <span id="vr-btn-label">ENTER VR — Meta Quest</span>
+        </button>
+        <button id="btn-play-desktop" class="desktop-btn flex-1 py-3.5 px-5 rounded-2xl text-white font-bold text-base cursor-pointer">
+          العب على الحاسوب (Desktop)
+        </button>
+      </div>
+
+      <!-- خيارات سريعة للطقس والموسيقى -->
+      <div class="grid grid-cols-2 gap-2.5 mb-5">
+        <button id="btn-menu-weather" class="bg-slate-800/80 hover:bg-slate-700/80 border border-slate-600/60 text-sky-200 text-xs font-bold py-2.5 px-3 rounded-xl cursor-pointer transition">
+          ☀️ الطقس: نهار مشمس (Daylight)
+        </button>
+        <button id="btn-menu-music" class="bg-slate-800/80 hover:bg-slate-700/80 border border-slate-600/60 text-emerald-200 text-xs font-bold py-2.5 px-3 rounded-xl cursor-pointer transition">
+          🎵 الموسيقى: شغالة (Music ON)
+        </button>
+      </div>
+
+      <!-- دليل التحكم المختصر لنظارة Meta Quest والحاسوب -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-slate-200 bg-slate-950/60 border border-slate-700/60 rounded-2xl p-4 text-right">
+        <div>
+          <div class="text-sky-300 font-black mb-1.5">🎮 أذرع Meta Quest Touch:</div>
+          <ul class="space-y-1 text-slate-300">
+            <li>• <b>الزناد الأيمن (R Trigger):</b> الغاز</li>
+            <li>• <b>الزناد الأيسر (L Trigger):</b> البريك / الرجوع</li>
+            <li>• <b>العصا اليسرى (L Stick):</b> التوجيه</li>
+            <li>• <b>القبضة اليمنى / A:</b> نيترو (Nitro)</li>
+            <li>• <b>B / Y:</b> إعادة ضبط الجلوس • <b>X:</b> الطقس</li>
+          </ul>
+        </div>
+        <div>
+          <div class="text-amber-300 font-black mb-1.5">⌨️ لوحة مفاتيح الحاسوب:</div>
+          <ul class="space-y-1 text-slate-300">
+            <li>• <b>W / S أو الأسهم:</b> الغاز والبريك</li>
+            <li>• <b>A / D أو الأسهم:</b> التوجيه</li>
+            <li>• <b>Space / Shift:</b> تفعيل النيترو</li>
+            <li>• <b>الماوس:</b> التفات الرأس داخل القمرة</li>
+            <li>• <b>V:</b> الطقس • <b>M:</b> الموسيقى • <b>R:</b> إعادة</li>
+          </ul>
+        </div>
+      </div>
+
+      <p id="vr-status-note" class="text-[11px] text-slate-400 mt-3">
+        جاري التحقق من دعم WebXR في المتصفح...
+      </p>
+    </div>
+  </div>
+
+  <!-- شاشة نهاية السباق -->
+  <div id="finish-overlay" class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/55 backdrop-blur-md p-4 hidden">
+    <div class="glass-panel rounded-3xl max-w-md w-full p-7 text-center shadow-2xl">
+      <div class="text-5xl mb-2">🏆</div>
+      <h2 class="text-3xl font-black text-white mb-1">انتهى السباق!</h2>
+      <p class="text-sky-300 font-bold text-sm mb-5">Race Complete — Apex VR</p>
+
+      <div class="grid grid-cols-3 gap-3 mb-6">
+        <div class="bg-slate-800/80 border border-slate-700 rounded-2xl p-3">
+          <div class="text-xs text-slate-400 mb-1">المركز</div>
+          <div id="fin-pos" class="text-2xl font-black text-amber-400">1 / 4</div>
+        </div>
+        <div class="bg-slate-800/80 border border-slate-700 rounded-2xl p-3">
+          <div class="text-xs text-slate-400 mb-1">الزمن الكلي</div>
+          <div id="fin-total" class="text-lg font-black text-sky-300" dir="ltr">00:00.0</div>
+        </div>
+        <div class="bg-slate-800/80 border border-slate-700 rounded-2xl p-3">
+          <div class="text-xs text-slate-400 mb-1">أفضل لفة</div>
+          <div id="fin-best" class="text-lg font-black text-emerald-300" dir="ltr">00:00.0</div>
+        </div>
+      </div>
+
+      <button id="btn-play-again" class="vr-primary-btn w-full py-3.5 rounded-2xl text-white font-black text-lg cursor-pointer">
+        سباق جديد (Play Again)
+      </button>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    // =========================================================================
+    // 1. GameConfig — الإعدادات المركزية الثابتة للتطبيق
+    // =========================================================================
+    const GameConfig = Object.freeze({
+      RACE: {
+        TOTAL_LAPS: 3,
+        RIVAL_COUNT: 3,
+        FIXED_TIMESTEP: 1 / 120,
+        MAX_SUBSTEPS: 4
+      },
+      TRACK: {
+        SAMPLES: 480,
+        ROAD_WIDTH: 18.0,
+        KERB_WIDTH: 1.5,
+        SHOULDER_WIDTH: 4.5,
+        get BARRIER_OFFSET() {
+          return this.ROAD_WIDTH * 0.5 + this.KERB_WIDTH + this.SHOULDER_WIDTH;
+        }
+      },
+      PHYSICS: {
+        MAX_SPEED: 60.0,         // m/s (~216 km/h)
+        BOOST_MAX_SPEED: 76.0,   // m/s (~273 km/h)
+        REVERSE_MAX: -15.0,
+        ACCEL: 28.0,
+        BOOST_ACCEL: 46.0,
+        BRAKE_DECEL: 48.0,
+        COAST_DRAG: 0.48,
+        OFFTRACK_DRAG: 0.42,
+        STEER_RESPONSE: 9.5,
+        TURN_RATE: 1.95,
+        NITRO_DRAIN: 28.0,
+        NITRO_REGEN: 11.0,
+        CAR_RADIUS: 1.32
+      },
+      VR: {
+        SEAT_POS: new THREE.Vector3(0, 1.34, 0.14),
+        FOVEATION_LEVEL: 1.0,
+        THUMBSTICK_DEADZONE: 0.12
+      },
+      GRAPHICS: {
+        MAX_PIXEL_RATIO: 2,
+        SHADOW_MAP_SIZE: 2048,
+        SHADOW_EXTENT: 62,
+        RAIN_COUNT: 1100,
+        SPARK_COUNT: 80
+      },
+      AUDIO: {
+        MASTER_VOL: 0.34,
+        MUSIC_VOL: 0.15
+      }
+    });
+
+    // =========================================================================
+    // 2. TextureFactory — توليد الخامات الإجرائية عالية الدقة مع Mipmaps و Anisotropy
+    // =========================================================================
+    class TextureFactory {
+      constructor(maxAnisotropy) {
+        this.maxAnisotropy = Math.min(16, maxAnisotropy || 8);
+      }
+
+      _finalize(canvas, repeatX = 1, repeatY = 1, isColor = true) {
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(repeatX, repeatY);
+        tex.anisotropy = this.maxAnisotropy;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
+        tex.needsUpdate = true;
+        return tex;
+      }
+
+      createAsphalt() {
+        const size = 512;
+        const c = document.createElement('canvas');
+        c.width = size; c.height = size;
+        const ctx = c.getContext('2d');
+
+        // أساس أسفلت نهاري نظيف
+        ctx.fillStyle = '#38414e';
+        ctx.fillRect(0, 0, size, size);
+
+        // خط السباق الداكن (Racing Line)
+        ctx.fillStyle = 'rgba(22, 28, 36, 0.28)';
+        ctx.fillRect(110, 0, 62, size);
+        ctx.fillRect(340, 0, 62, size);
+
+        // حبيبات دقيقة تمنع التسطح
+        for (let i = 0; i < 4500; i++) {
+          const v = 46 + Math.floor(Math.random() * 26);
+          ctx.fillStyle = `rgb(${v},${v + 4},${v + 10})`;
+          ctx.fillRect(Math.random() * size, Math.random() * size, 2, 2);
+        }
+
+        // خطوط الحواف والخط المتقطع بالمنتصف
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.94)';
+        ctx.fillRect(16, 0, 10, size);
+        ctx.fillRect(size - 26, 0, 10, size);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.fillRect(size / 2 - 4, 36, 8, 190);
+
+        return this._finalize(c, 1, 90, true);
+      }
+
+      createKerbs() {
+        const c = document.createElement('canvas');
+        c.width = 128; c.height = 256;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(0, 0, 128, 128);
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(0, 128, 128, 128);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
+        ctx.fillRect(0, 0, 12, 256);
+        return this._finalize(c, 1, 160, true);
+      }
+
+      createCarbonFiber() {
+        const c = document.createElement('canvas');
+        c.width = 64; c.height = 64;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#181e29';
+        ctx.fillRect(0, 0, 64, 64);
+        for (let y = 0; y < 64; y += 8) {
+          for (let x = 0; x < 64; x += 8) {
+            ctx.fillStyle = ((x + y) / 8) % 2 === 0 ? '#232c3b' : '#141923';
+            ctx.fillRect(x, y, 7, 7);
+          }
+        }
+        return this._finalize(c, 10, 5, true);
+      }
+
+      createBrushedAluminum() {
+        const c = document.createElement('canvas');
+        c.width = 128; c.height = 128;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillRect(0, 0, 128, 128);
+        for (let y = 0; y < 128; y += 2) {
+          const v = 190 + Math.floor(Math.random() * 32);
+          ctx.fillStyle = `rgb(${v},${v + 4},${v + 8})`;
+          ctx.fillRect(0, y, 128, 1);
+        }
+        return this._finalize(c, 2, 2, true);
+      }
+
+      createCheckeredLine() {
+        const c = document.createElement('canvas');
+        c.width = 512; c.height = 128;
+        const ctx = c.getContext('2d');
+        const sq = 32;
+        for (let y = 0; y < 128; y += sq) {
+          for (let x = 0; x < 512; x += sq) {
+            ctx.fillStyle = ((x / sq + y / sq) % 2 === 0) ? '#f8fafc' : '#0f172a';
+            ctx.fillRect(x, y, sq, sq);
+          }
+        }
+        return this._finalize(c, 1, 1, true);
+      }
+
+      createGrass() {
+        const c = document.createElement('canvas');
+        c.width = 256; c.height = 256;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#4e7a43';
+        ctx.fillRect(0, 0, 256, 256);
+        for (let i = 0; i < 3000; i++) {
+          const g = 105 + Math.floor(Math.random() * 35);
+          ctx.fillStyle = `rgb(${Math.floor(g * 0.65)},${g},${Math.floor(g * 0.55)})`;
+          ctx.fillRect(Math.random() * 256, Math.random() * 256, 3, 3);
+        }
+        return this._finalize(c, 45, 45, true);
+      }
+
+      createConcrete() {
+        const c = document.createElement('canvas');
+        c.width = 128; c.height = 128;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(0, 0, 128, 128);
+        for (let i = 0; i < 900; i++) {
+          const v = 135 + Math.floor(Math.random() * 35);
+          ctx.fillStyle = `rgb(${v},${v + 3},${v + 6})`;
+          ctx.fillRect(Math.random() * 128, Math.random() * 128, 2, 2);
+        }
+        return this._finalize(c, 2, 1, true);
+      }
+    }
+
+    // =========================================================================
+    // 3. AudioEngine — محرك الصوت والموسيقى التوليدية (Web Audio API)
+    // =========================================================================
+    class AudioEngine {
+      constructor() {
+        this.ctx = null;
+        this.masterGain = null;
+        this.musicGain = null;
+        this.engineOsc1 = null;
+        this.engineOsc2 = null;
+        this.engineFilter = null;
+        this.engineGain = null;
+        this.scrubGain = null;
+        this.nitroGain = null;
+        this.rainGain = null;
+
+        this.initialized = false;
+        this.muted = false;
+        this.musicEnabled = true;
+        this.musicTimer = null;
+        this.musicStep = 0;
+        this.lastGear = 1;
+      }
+
+      init() {
+        if (this.initialized) {
+          if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+          return;
+        }
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          this.ctx = new AudioCtx();
+
+          this.masterGain = this.ctx.createGain();
+          this.masterGain.gain.value = this.muted ? 0 : GameConfig.AUDIO.MASTER_VOL;
+          this.masterGain.connect(this.ctx.destination);
+
+          this.musicGain = this.ctx.createGain();
+          this.musicGain.gain.value = this.musicEnabled ? GameConfig.AUDIO.MUSIC_VOL : 0;
+          this.musicGain.connect(this.masterGain);
+
+          // 1. محرك GT متعدد المذبذبات
+          this.engineFilter = this.ctx.createBiquadFilter();
+          this.engineFilter.type = 'lowpass';
+          this.engineFilter.frequency.value = 420;
+
+          this.engineGain = this.ctx.createGain();
+          this.engineGain.gain.value = 0;
+
+          this.engineOsc1 = this.ctx.createOscillator();
+          this.engineOsc1.type = 'sawtooth';
+          this.engineOsc1.frequency.value = 55;
+
+          this.engineOsc2 = this.ctx.createOscillator();
+          this.engineOsc2.type = 'triangle';
+          this.engineOsc2.frequency.value = 110;
+
+          this.engineOsc1.connect(this.engineFilter);
+          this.engineOsc2.connect(this.engineFilter);
+          this.engineFilter.connect(this.engineGain);
+          this.engineGain.connect(this.masterGain);
+
+          this.engineOsc1.start();
+          this.engineOsc2.start();
+
+          // 2. مخزن ضوضاء بيضاء للاحتكاك والنيترو والمطر اللطيف
+          const bufLen = this.ctx.sampleRate * 2;
+          const noiseBuf = this.ctx.createBuffer(1, bufLen, this.ctx.sampleRate);
+          const data = noiseBuf.getChannelData(0);
+          for (let i = 0; i < bufLen; i++) data[i] = Math.random() * 2 - 1;
+
+          // احتكاك الإطارات بالمنعطفات الحادة
+          const scrubSrc = this.ctx.createBufferSource();
+          scrubSrc.buffer = noiseBuf;
+          scrubSrc.loop = true;
+          const scrubFilter = this.ctx.createBiquadFilter();
+          scrubFilter.type = 'bandpass';
+          scrubFilter.frequency.value = 1550;
+          scrubFilter.Q.value = 3.2;
+          this.scrubGain = this.ctx.createGain();
+          this.scrubGain.gain.value = 0;
+          scrubSrc.connect(scrubFilter);
+          scrubFilter.connect(this.scrubGain);
+          this.scrubGain.connect(this.masterGain);
+          scrubSrc.start();
+
+          // صوت النيترو
+          const nitroSrc = this.ctx.createBufferSource();
+          nitroSrc.buffer = noiseBuf;
+          nitroSrc.loop = true;
+          const nitroFilter = this.ctx.createBiquadFilter();
+          nitroFilter.type = 'bandpass';
+          nitroFilter.frequency.value = 780;
+          nitroFilter.Q.value = 1.4;
+          this.nitroGain = this.ctx.createGain();
+          this.nitroGain.gain.value = 0;
+          nitroSrc.connect(nitroFilter);
+          nitroFilter.connect(this.nitroGain);
+          this.nitroGain.connect(this.masterGain);
+          nitroSrc.start();
+
+          // صوت المطر النهاري الهادئ
+          const rainSrc = this.ctx.createBufferSource();
+          rainSrc.buffer = noiseBuf;
+          rainSrc.loop = true;
+          const rainFilter = this.ctx.createBiquadFilter();
+          rainFilter.type = 'bandpass';
+          rainFilter.frequency.value = 1150;
+          rainFilter.Q.value = 0.7;
+          this.rainGain = this.ctx.createGain();
+          this.rainGain.gain.value = 0;
+          rainSrc.connect(rainFilter);
+          rainFilter.connect(this.rainGain);
+          this.rainGain.connect(this.masterGain);
+          rainSrc.start();
+
+          this.initialized = true;
+          this._startMusicSequencer();
+        } catch (err) {
+          console.warn('AudioEngine initialization skipped:', err);
+        }
+      }
+
+      // حلقة موسيقى Synthwave / Electronic إيجابية ونظيفة بدون أي ملفات خارجية
+      _startMusicSequencer() {
+        if (this.musicTimer) clearInterval(this.musicTimer);
+        const bassNotes = [110, 110, 130.81, 146.83, 98.0, 98.0, 130.81, 123.47];
+        const arpNotes  = [440, 523.25, 659.25, 783.99, 659.25, 523.25, 587.33, 659.25];
+        const stepMs = 150; // ~100 BPM 16th-note pulse
+
+        this.musicTimer = setInterval(() => {
+          if (!this.initialized || !this.ctx || this.ctx.state !== 'running' || !this.musicEnabled || this.muted) return;
+          const now = this.ctx.currentTime;
+          const step = this.musicStep % 16;
+
+          // Bassline on even steps
+          if (step % 2 === 0) {
+            const osc = this.ctx.createOscillator();
+            const g = this.ctx.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(bassNotes[(step / 2) % bassNotes.length], now);
+            g.gain.setValueAtTime(0.28, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+            osc.connect(g);
+            g.connect(this.musicGain);
+            osc.start(now);
+            osc.stop(now + 0.25);
+          }
+
+          // Uplifting synth arpeggio
+          const arp = this.ctx.createOscillator();
+          const ag = this.ctx.createGain();
+          arp.type = 'sine';
+          arp.frequency.setValueAtTime(arpNotes[step % arpNotes.length], now);
+          ag.gain.setValueAtTime(0.14, now);
+          ag.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+          arp.connect(ag);
+          ag.connect(this.musicGain);
+          arp.start(now);
+          arp.stop(now + 0.14);
+
+          // Soft kick on beats 0, 4, 8, 12
+          if (step % 4 === 0) {
+            const kick = this.ctx.createOscillator();
+            const kg = this.ctx.createGain();
+            kick.type = 'sine';
+            kick.frequency.setValueAtTime(120, now);
+            kick.frequency.exponentialRampToValueAtTime(38, now + 0.11);
+            kg.gain.setValueAtTime(0.32, now);
+            kg.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+            kick.connect(kg);
+            kg.connect(this.musicGain);
+            kick.start(now);
+            kick.stop(now + 0.13);
+          }
+
+          this.musicStep++;
+        }, stepMs);
+      }
+
+      setMuted(muted) {
+        this.muted = muted;
+        if (this.masterGain && this.ctx) {
+          this.masterGain.gain.setTargetAtTime(muted ? 0 : GameConfig.AUDIO.MASTER_VOL, this.ctx.currentTime, 0.04);
+        }
+      }
+
+      setMusicEnabled(enabled) {
+        this.musicEnabled = enabled;
+        if (this.musicGain && this.ctx) {
+          this.musicGain.gain.setTargetAtTime(enabled ? GameConfig.AUDIO.MUSIC_VOL : 0, this.ctx.currentTime, 0.08);
+        }
+      }
+
+      updateContinuous({ rpmNorm, gear, isBoosting, scrubIntensity, isRaining, active }) {
+        if (!this.initialized || !this.ctx) return;
+        const now = this.ctx.currentTime;
+
+        this.rainGain.gain.setTargetAtTime(isRaining ? 0.065 : 0.0, now, 0.15);
+
+        if (!active) {
+          this.engineGain.gain.setTargetAtTime(0, now, 0.08);
+          this.scrubGain.gain.setTargetAtTime(0, now, 0.08);
+          this.nitroGain.gain.setTargetAtTime(0, now, 0.08);
+          return;
+        }
+
+        // صوت تبديل الغيار الأوتوماتيكي (6-speed shift pop)
+        if (gear !== this.lastGear) {
+          if (gear > this.lastGear) this._playGearShift();
+          this.lastGear = gear;
+        }
+
+        const freq = 52 + rpmNorm * 155 + (isBoosting ? 28 : 0);
+        this.engineOsc1.frequency.setTargetAtTime(freq, now, 0.04);
+        this.engineOsc2.frequency.setTargetAtTime(freq * 1.99, now, 0.04);
+        this.engineFilter.frequency.setTargetAtTime(340 + rpmNorm * 1200, now, 0.05);
+        this.engineGain.gain.setTargetAtTime(0.14 + rpmNorm * 0.14, now, 0.06);
+        this.scrubGain.gain.setTargetAtTime(Math.min(0.14, scrubIntensity * 0.14), now, 0.05);
+        this.nitroGain.gain.setTargetAtTime(isBoosting ? 0.22 : 0.0, now, 0.05);
+      }
+
+      _playGearShift() {
+        if (!this.initialized || !this.ctx || this.muted) return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(160, now);
+        osc.frequency.exponentialRampToValueAtTime(75, now + 0.06);
+        g.gain.setValueAtTime(0.12, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+        osc.connect(g);
+        g.connect(this.masterGain);
+        osc.start(now);
+        osc.stop(now + 0.08);
+      }
+
+      playImpact(intensity = 0.6) {
+        if (!this.initialized || !this.ctx || this.muted) return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(135 + intensity * 65, now);
+        osc.frequency.exponentialRampToValueAtTime(34, now + 0.18);
+        g.gain.setValueAtTime(Math.min(0.38, 0.14 + intensity * 0.24), now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+        osc.connect(g);
+        g.connect(this.masterGain);
+        osc.start(now);
+        osc.stop(now + 0.21);
+      }
+
+      playTone(freq, dur, type = 'sine', vol = 0.24) {
+        if (!this.initialized || !this.ctx || this.muted) return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now);
+        g.gain.setValueAtTime(vol, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+        osc.connect(g);
+        g.connect(this.masterGain);
+        osc.start(now);
+        osc.stop(now + dur);
+      }
+
+      playCheckpoint() {
+        this.playTone(659.25, 0.1, 'triangle', 0.2);
+        setTimeout(() => this.playTone(987.77, 0.15, 'triangle', 0.2), 85);
+      }
+
+      playFinishFanfare() {
+        [523.25, 659.25, 783.99, 1046.5].forEach((n, i) => {
+          setTimeout(() => this.playTone(n, 0.24, 'triangle', 0.25), i * 115);
+        });
+      }
+    }
+
+    // =========================================================================
+    // 4. CollisionSystem — الشبكة المكانية السريعة وحل الاصطدامات الشامل
+    // =========================================================================
+    class CollisionSystem {
+      constructor(scene) {
+        this.cellSize = 18;
+        this.cells = new Map();
+        this._queryBuf = [];
+        this.knockableCones = [];
+        this._buildSparkPool(scene);
+      }
+
+      _key(cx, cz) {
+        return `${cx},${cz}`;
+      }
+
+      addStaticCircle(x, z, radius, tag = 'solid') {
+        const obj = { kind: 'circle', x, z, r: radius, tag };
+        const minX = Math.floor((x - radius) / this.cellSize);
+        const maxX = Math.floor((x + radius) / this.cellSize);
+        const minZ = Math.floor((z - radius) / this.cellSize);
+        const maxZ = Math.floor((z + radius) / this.cellSize);
+        for (let cx = minX; cx <= maxX; cx++) {
+          for (let cz = minZ; cz <= maxZ; cz++) {
+            const k = this._key(cx, cz);
+            if (!this.cells.has(k)) this.cells.set(k, []);
+            this.cells.get(k).push(obj);
+          }
+        }
+      }
+
+      addStaticBox(x, z, halfW, halfD, rotY = 0, tag = 'wall') {
+        const maxR = Math.hypot(halfW, halfD);
+        const obj = { kind: 'box', x, z, halfW, halfD, cos: Math.cos(-rotY), sin: Math.sin(-rotY), tag };
+        const minX = Math.floor((x - maxR) / this.cellSize);
+        const maxX = Math.floor((x + maxR) / this.cellSize);
+        const minZ = Math.floor((z - maxR) / this.cellSize);
+        const maxZ = Math.floor((z + maxR) / this.cellSize);
+        for (let cx = minX; cx <= maxX; cx++) {
+          for (let cz = minZ; cz <= maxZ; cz++) {
+            const k = this._key(cx, cz);
+            if (!this.cells.has(k)) this.cells.set(k, []);
+            this.cells.get(k).push(obj);
+          }
+        }
+      }
+
+      registerCone(mesh) {
+        this.knockableCones.push({
+          mesh,
+          basePos: mesh.position.clone(),
+          vel: new THREE.Vector3(),
+          angVel: new THREE.Vector3(),
+          knocked: false
+        });
+      }
+
+      resetCones() {
+        for (let i = 0; i < this.knockableCones.length; i++) {
+          const c = this.knockableCones[i];
+          c.knocked = false;
+          c.mesh.position.copy(c.basePos);
+          c.mesh.rotation.set(0, 0, 0);
+          c.vel.set(0, 0, 0);
+        }
+      }
+
+      _query(x, z, r) {
+        this._queryBuf.length = 0;
+        const minX = Math.floor((x - r) / this.cellSize);
+        const maxX = Math.floor((x + r) / this.cellSize);
+        const minZ = Math.floor((z - r) / this.cellSize);
+        const maxZ = Math.floor((z + r) / this.cellSize);
+        for (let cx = minX; cx <= maxX; cx++) {
+          for (let cz = minZ; cz <= maxZ; cz++) {
+            const list = this.cells.get(this._key(cx, cz));
+            if (list) {
+              for (let i = 0; i < list.length; i++) this._queryBuf.push(list[i]);
+            }
+          }
+        }
+        return this._queryBuf;
+      }
+
+      // حل اصطدام اللاعب مع كل الأجسام الصلبة الثابتة
+      resolveStatic(player, onImpact) {
+        const r = GameConfig.PHYSICS.CAR_RADIUS;
+        const list = this._query(player.pos.x, player.pos.z, r + 2.0);
+        for (let i = 0; i < list.length; i++) {
+          const obj = list[i];
+          let hit = false, nx = 0, nz = 0, pen = 0;
+          if (obj.kind === 'circle') {
+            const dx = player.pos.x - obj.x;
+            const dz = player.pos.z - obj.z;
+            const minD = r + obj.r;
+            const dSq = dx * dx + dz * dz;
+            if (dSq < minD * minD && dSq > 0.0001) {
+              const d = Math.sqrt(dSq);
+              nx = dx / d; nz = dz / d; pen = minD - d; hit = true;
+            }
+          } else {
+            const lx = (player.pos.x - obj.x) * obj.cos - (player.pos.z - obj.z) * obj.sin;
+            const lz = (player.pos.x - obj.x) * obj.sin + (player.pos.z - obj.z) * obj.cos;
+            const cx = Math.max(-obj.halfW, Math.min(obj.halfW, lx));
+            const cz = Math.max(-obj.halfD, Math.min(obj.halfD, lz));
+            const dx = lx - cx, dz = lz - cz;
+            const dSq = dx * dx + dz * dz;
+            if (dSq < r * r && dSq > 0.0001) {
+              const d = Math.sqrt(dSq);
+              const lnx = dx / d, lnz = dz / d;
+              nx = lnx * obj.cos + lnz * obj.sin;
+              nz = -lnx * obj.sin + lnz * obj.cos;
+              pen = r - d; hit = true;
+            }
+          }
+          if (hit) {
+            player.pos.x += nx * pen;
+            player.pos.z += nz * pen;
+            const force = Math.min(1, Math.abs(player.speed) / 42);
+            player.speed *= 0.68;
+            onImpact(force, player.pos.x - nx * 1.1, player.pos.y + 0.65, player.pos.z - nz * 1.1);
+          }
+        }
+      }
+
+      // تحديث الأقماع البرتقالية القابلة للتطاير
+      updateCones(dt, player, fwdX, fwdZ, onSoftHit) {
+        for (let i = 0; i < this.knockableCones.length; i++) {
+          const c = this.knockableCones[i];
+          if (!c.knocked && player.pos.distanceToSquared(c.mesh.position) < 3.1) {
+            c.knocked = true;
+            c.vel.set(fwdX * player.speed * 0.7 + (Math.random() - 0.5) * 5, 5.2, fwdZ * player.speed * 0.7 + (Math.random() - 0.5) * 5);
+            c.angVel.set(Math.random() * 8, Math.random() * 8, Math.random() * 8);
+            onSoftHit();
+          }
+          if (c.knocked) {
+            c.vel.y -= 18 * dt;
+            c.mesh.position.addScaledVector(c.vel, dt);
+            c.mesh.rotation.x += c.angVel.x * dt;
+            c.mesh.rotation.z += c.angVel.z * dt;
+            if (c.mesh.position.y < c.basePos.y - 0.12) {
+              c.mesh.position.y = c.basePos.y - 0.12;
+              c.vel.multiplyScalar(0.5);
+              c.angVel.multiplyScalar(0.5);
+            }
+          }
+        }
+      }
+
+      // مخزن جزيئات الشرر (Object Pooling — Zero GC)
+      _buildSparkPool(scene) {
+        const count = GameConfig.GRAPHICS.SPARK_COUNT;
+        this.sparkMesh = new THREE.InstancedMesh(
+          new THREE.BoxGeometry(0.1, 0.1, 0.42),
+          new THREE.MeshBasicMaterial({ color: 0xf97316 }),
+          count
+        );
+        this.sparkMesh.frustumCulled = false;
+        scene.add(this.sparkMesh);
+        this.sparks = [];
+        this._m4 = new THREE.Matrix4();
+        this._q = new THREE.Quaternion();
+        this._s = new THREE.Vector3();
+        for (let i = 0; i < count; i++) {
+          this.sparks.push({ active: false, life: 0, pos: new THREE.Vector3(), vel: new THREE.Vector3() });
+          this._m4.makeScale(0, 0, 0);
+          this.sparkMesh.setMatrixAt(i, this._m4);
+        }
+      }
+
+      spawnSparks(x, y, z, count = 14) {
+        let n = 0;
+        for (let i = 0; i < this.sparks.length && n < count; i++) {
+          const p = this.sparks[i];
+          if (!p.active) {
+            p.active = true;
+            p.life = 0.25 + Math.random() * 0.22;
+            p.pos.set(x, y, z);
+            p.vel.set((Math.random() - 0.5) * 16, 4 + Math.random() * 8, (Math.random() - 0.5) * 16);
+            n++;
+          }
+        }
+      }
+
+      updateSparks(dt) {
+        for (let i = 0; i < this.sparks.length; i++) {
+          const p = this.sparks[i];
+          if (p.active) {
+            p.life -= dt;
+            if (p.life <= 0) {
+              p.active = false;
+              this._m4.makeScale(0, 0, 0);
+            } else {
+              p.vel.y -= 24 * dt;
+              p.pos.addScaledVector(p.vel, dt);
+              this._s.setScalar(p.life * 2.3);
+              this._q.identity();
+              this._m4.compose(p.pos, this._q, this._s);
+            }
+            this.sparkMesh.setMatrixAt(i, this._m4);
+          }
+        }
+        this.sparkMesh.instanceMatrix.needsUpdate = true;
+      }
+    }
+
+    // =========================================================================
+    // 5. TrackBuilder — بناء المضمار والبيئة المحيطة بكفاءة InstancedMesh
+    // =========================================================================
+    class TrackBuilder {
+      constructor(scene, textures, collisions) {
+        this.scene = scene;
+        this.textures = textures;
+        this.collisions = collisions;
+        this.curve = null;
+        this.samples = [];
+        this.totalLength = 0;
+        this.checkpoints = [];
+        this.startLights = [];
+        this.minimapBounds = { minX: 0, maxX: 1, minZ: 0, maxZ: 1 };
+      }
+
+      build() {
+        this._buildSpline();
+        this._buildRoadAndBarriers();
+        this._buildGantryAndCheckpoints();
+        this._buildEnvironment();
+      }
+
+      _buildSpline() {
+        // حلبة واسعة ومريحة للـ VR بمنعطفات انسيابية ومستقيمات واضحة
+        const pts = [
+          new THREE.Vector3(0, 0, 0),
+          new THREE.Vector3(0, 0.2, -115),
+          new THREE.Vector3(50, 1.5, -195),
+          new THREE.Vector3(148, 2.2, -205),
+          new THREE.Vector3(226, 1.0, -145),
+          new THREE.Vector3(220, 0.0, -45),
+          new THREE.Vector3(148, -0.2, 0),
+          new THREE.Vector3(156, 1.0, 90),
+          new THREE.Vector3(212, 1.6, 160),
+          new THREE.Vector3(135, 0.6, 218),
+          new THREE.Vector3(36, 0.1, 188),
+          new THREE.Vector3(-18, 0.0, 112)
+        ];
+        this.curve = new THREE.CatmullRomCurve3(pts, true, 'catmullrom', 0.5);
+        this.totalLength = this.curve.getLength();
+
+        const up = new THREE.Vector3(0, 1, 0);
+        let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+
+        for (let i = 0; i < GameConfig.TRACK.SAMPLES; i++) {
+          const t = i / GameConfig.TRACK.SAMPLES;
+          const point = this.curve.getPointAt(t);
+          const tangent = this.curve.getTangentAt(t).normalize();
+          const right = new THREE.Vector3().crossVectors(tangent, up).normalize();
+          this.samples.push({ t, point, tangent, right });
+
+          if (point.x < minX) minX = point.x;
+          if (point.x > maxX) maxX = point.x;
+          if (point.z < minZ) minZ = point.z;
+          if (point.z > maxZ) maxZ = point.z;
+        }
+        this.minimapBounds = { minX: minX - 24, maxX: maxX + 24, minZ: minZ - 24, maxZ: maxZ + 24 };
+      }
+
+      _createRibbon(innerOff, outerOff, yOff) {
+        const N = GameConfig.TRACK.SAMPLES;
+        const pos = [], uvs = [], idx = [];
+        for (let i = 0; i <= N; i++) {
+          const s = this.samples[i % N];
+          const pL = s.point.clone().addScaledVector(s.right, innerOff);
+          const pR = s.point.clone().addScaledVector(s.right, outerOff);
+          pos.push(pL.x, pL.y + yOff, pL.z, pR.x, pR.y + yOff, pR.z);
+          const v = i / N;
+          uvs.push(0, v, 1, v);
+          if (i < N) {
+            const b = i * 2;
+            idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+          }
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+        geo.setIndex(idx);
+        geo.computeVertexNormals();
+        return geo;
+      }
+
+      _createVerticalBarrier(offset, y0, y1) {
+        const N = GameConfig.TRACK.SAMPLES;
+        const pos = [], idx = [];
+        for (let i = 0; i <= N; i++) {
+          const s = this.samples[i % N];
+          const p = s.point.clone().addScaledVector(s.right, offset);
+          pos.push(p.x, p.y + y0, p.z, p.x, p.y + y1, p.z);
+          if (i < N) {
+            const b = i * 2;
+            idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+          }
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        geo.setIndex(idx);
+        geo.computeVertexNormals();
+        return geo;
+      }
+
+      _buildRoadAndBarriers() {
+        const hw = GameConfig.TRACK.ROAD_WIDTH * 0.5;
+        const kw = GameConfig.TRACK.KERB_WIDTH;
+        const bo = GameConfig.TRACK.BARRIER_OFFSET;
+
+        // سطح الأسفلت
+        this.roadMat = new THREE.MeshStandardMaterial({
+          map: this.textures.createAsphalt(),
+          roughness: 0.62,
+          metalness: 0.08
+        });
+        const road = new THREE.Mesh(this._createRibbon(-hw, hw, 0.04), this.roadMat);
+        road.receiveShadow = true;
+        this.scene.add(road);
+
+        // خط البداية والنهاية المربّع
+        const s0 = this.samples[0];
+        const startLine = new THREE.Mesh(
+          new THREE.PlaneGeometry(GameConfig.TRACK.ROAD_WIDTH, 3.6),
+          new THREE.MeshStandardMaterial({ map: this.textures.createCheckeredLine(), roughness: 0.6 })
+        );
+        startLine.rotation.x = -Math.PI / 2;
+        startLine.position.set(s0.point.x, s0.point.y + 0.06, s0.point.z);
+        this.scene.add(startLine);
+
+        // الأرصفة الحمراء والبيضاء
+        const kerbMat = new THREE.MeshStandardMaterial({ map: this.textures.createKerbs(), roughness: 0.5 });
+        const kL = new THREE.Mesh(this._createRibbon(-hw - kw, -hw, 0.07), kerbMat);
+        const kR = new THREE.Mesh(this._createRibbon(hw, hw + kw, 0.07), kerbMat);
+        kL.receiveShadow = true; kR.receiveShadow = true;
+        this.scene.add(kL, kR);
+
+        // أكتاف العشب
+        const shoulderMat = new THREE.MeshStandardMaterial({ color: 0x527b47, roughness: 0.9 });
+        const shL = new THREE.Mesh(this._createRibbon(-bo, -hw - kw, 0.01), shoulderMat);
+        const shR = new THREE.Mesh(this._createRibbon(hw + kw, bo, 0.01), shoulderMat);
+        shL.receiveShadow = true; shR.receiveShadow = true;
+        this.scene.add(shL, shR);
+
+        // الحواجز المعدنية المستمرة
+        const railMat = new THREE.MeshStandardMaterial({
+          map: this.textures.createBrushedAluminum(),
+          roughness: 0.34,
+          metalness: 0.68
+        });
+        [-1, 1].forEach((side) => {
+          const rail = new THREE.Mesh(this._createVerticalBarrier(side * bo, 0.45, 1.1), railMat);
+          rail.castShadow = true;
+          rail.receiveShadow = true;
+          this.scene.add(rail);
+        });
+
+        // أعمدة الحواجز (InstancedMesh)
+        const N = GameConfig.TRACK.SAMPLES;
+        const postCount = Math.floor(N / 4) * 2;
+        const postInst = new THREE.InstancedMesh(
+          new THREE.BoxGeometry(0.14, 1.12, 0.14),
+          new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.5, metalness: 0.6 }),
+          postCount
+        );
+        const m4 = new THREE.Matrix4();
+        let pi = 0;
+        for (let i = 0; i < N; i += 4) {
+          const s = this.samples[i];
+          for (const side of [-1, 1]) {
+            if (pi >= postCount) break;
+            const p = s.point.clone().addScaledVector(s.right, side * (bo + 0.1));
+            m4.makeTranslation(p.x, p.y + 0.55, p.z);
+            postInst.setMatrixAt(pi++, m4);
+          }
+        }
+        postInst.instanceMatrix.needsUpdate = true;
+        this.scene.add(postInst);
+      }
+
+      _buildGantryAndCheckpoints() {
+        const N = GameConfig.TRACK.SAMPLES;
+        const cpIndices = [0, Math.floor(N * 0.25), Math.floor(N * 0.5), Math.floor(N * 0.75)];
+        const pillarMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.35, metalness: 0.6 });
+        const halfW = GameConfig.TRACK.ROAD_WIDTH * 0.5 + GameConfig.TRACK.KERB_WIDTH + 1.1;
+
+        cpIndices.forEach((idx, cpNum) => {
+          const s = this.samples[idx];
+          const isStart = cpNum === 0;
+          const group = new THREE.Group();
+          group.position.copy(s.point);
+          group.lookAt(s.point.clone().add(s.tangent));
+
+          const h = 8.4;
+          const pL = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, h, 16), pillarMat);
+          pL.position.set(-halfW, h * 0.5, 0);
+          pL.castShadow = true;
+          const pR = pL.clone();
+          pR.position.x = halfW;
+
+          // تسجيل أعمدة البوابات كأجسام صلبة
+          const wL = s.point.clone().addScaledVector(s.right, -halfW);
+          const wR = s.point.clone().addScaledVector(s.right, halfW);
+          this.collisions.addStaticCircle(wL.x, wL.z, 0.62, 'pillar');
+          this.collisions.addStaticCircle(wR.x, wR.z, 0.62, 'pillar');
+
+          const beam = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2 + 1.2, 1.45, 0.9), pillarMat);
+          beam.position.set(0, h + 0.3, 0);
+          beam.castShadow = true;
+
+          const glowMat = new THREE.MeshBasicMaterial({ color: isStart ? 0x0284c7 : 0x06b6d4 });
+          const strip = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2 + 0.6, 0.22, 0.98), glowMat);
+          strip.position.set(0, h - 0.35, 0);
+
+          // شجرة أضواء العد التنازلي 3-2-1-GO على بوابة البداية
+          if (isStart) {
+            this.startLights = [];
+            for (let li = 0; li < 4; li++) {
+              const lMat = new THREE.MeshBasicMaterial({ color: 0x334155 });
+              const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 12), lMat);
+              bulb.position.set((li - 1.5) * 1.15, h - 0.9, 0.55);
+              group.add(bulb);
+              this.startLights.push(lMat);
+            }
+          }
+
+          group.add(pL, pR, beam, strip);
+          this.scene.add(group);
+          this.checkpoints.push({ index: idx, cpNum, glowMat, flashTimer: 0 });
+        });
+      }
+
+      setStartLightStage(stage) {
+        // stage: 0=off, 1..3=red, 4=green GO
+        for (let i = 0; i < this.startLights.length; i++) {
+          if (stage === 0) this.startLights[i].color.setHex(0x334155);
+          else if (stage === 4) this.startLights[i].color.setHex(0x22c55e);
+          else this.startLights[i].color.setHex(i < stage ? 0xef4444 : 0x334155);
+        }
+      }
+
+      _isFarFromTrack(x, z, minDist) {
+        const minSq = minDist * minDist;
+        for (let i = 0; i < this.samples.length; i += 4) {
+          const p = this.samples[i].point;
+          const dx = p.x - x, dz = p.z - z;
+          if (dx * dx + dz * dz < minSq) return false;
+        }
+        return true;
+      }
+
+      _buildEnvironment() {
+        // أرضية عشبية مشرقة
+        const ground = new THREE.Mesh(
+          new THREE.PlaneGeometry(1700, 1700),
+          new THREE.MeshStandardMaterial({ map: this.textures.createGrass(), roughness: 0.92 })
+        );
+        ground.rotation.x = -Math.PI / 2;
+        ground.position.y = -0.35;
+        ground.receiveShadow = true;
+        this.scene.add(ground);
+
+        const N = GameConfig.TRACK.SAMPLES;
+        const hw = GameConfig.TRACK.ROAD_WIDTH * 0.5;
+        const kw = GameConfig.TRACK.KERB_WIDTH;
+        const bo = GameConfig.TRACK.BARRIER_OFFSET;
+
+        // 1. أقماع برتقالية ناعمة قابلة للتطاير على المنعطفات
+        const coneGeo = new THREE.ConeGeometry(0.32, 0.88, 12);
+        const coneMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.4 });
+        for (let i = 18; i < N; i += 24) {
+          const s = this.samples[i];
+          const side = (i % 48 === 0) ? 1 : -1;
+          const pos = s.point.clone().addScaledVector(s.right, side * (hw + kw + 0.55));
+          const cone = new THREE.Mesh(coneGeo, coneMat);
+          cone.position.set(pos.x, pos.y + 0.44, pos.z);
+          cone.castShadow = true;
+          this.scene.add(cone);
+          this.collisions.registerCone(cone);
+        }
+
+        // 2. حواجز إطارات وكتل خرسانية (أجسام صلبة)
+        const tireMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.82 });
+        const concMat = new THREE.MeshStandardMaterial({ map: this.textures.createConcrete(), roughness: 0.8 });
+        for (let i = 36; i < N; i += 48) {
+          const s = this.samples[i];
+          const side = (i % 96 === 0) ? 1 : -1;
+          const pos = s.point.clone().addScaledVector(s.right, side * (bo - 0.85));
+          const isTire = (i % 96 === 0);
+          const mesh = new THREE.Mesh(
+            isTire ? new THREE.CylinderGeometry(0.62, 0.62, 1.0, 14) : new THREE.BoxGeometry(1.4, 0.9, 1.4),
+            isTire ? tireMat : concMat
+          );
+          mesh.position.set(pos.x, pos.y + 0.5, pos.z);
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          this.scene.add(mesh);
+          this.collisions.addStaticCircle(pos.x, pos.z, 0.78, isTire ? 'tire' : 'concrete');
+        }
+
+        // 3. مدرج جماهير رئيسي (جسم صلب)
+        const stand = new THREE.Group();
+        const base = new THREE.Mesh(new THREE.BoxGeometry(10, 6.4, 44), new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.65 }));
+        base.position.set(0, 3.2, 0);
+        base.castShadow = true; base.receiveShadow = true;
+        const roof = new THREE.Mesh(new THREE.BoxGeometry(12, 0.6, 46), new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.35, metalness: 0.25 }));
+        roof.position.set(-1, 8.2, 0);
+        roof.castShadow = true;
+        stand.add(base, roof);
+        stand.position.set(-24, 0, -34);
+        this.scene.add(stand);
+        this.collisions.addStaticBox(-24, -34, 5.2, 22.2, 0, 'grandstand');
+
+        // 4. أعمدة إنارة جانبية (InstancedMesh + تسجيل صلب)
+        const poleCount = Math.floor(N / 20);
+        const poleInst = new THREE.InstancedMesh(
+          new THREE.CylinderGeometry(0.15, 0.22, 10.2, 10),
+          new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.4, metalness: 0.6 }),
+          poleCount
+        );
+        const m4 = new THREE.Matrix4();
+        let pIdx = 0;
+        for (let i = 0; i < N && pIdx < poleCount; i += 20) {
+          const s = this.samples[i];
+          const side = (pIdx % 2 === 0) ? 1 : -1;
+          const p = s.point.clone().addScaledVector(s.right, side * (bo + 1.5));
+          m4.makeTranslation(p.x, p.y + 5.1, p.z);
+          poleInst.setMatrixAt(pIdx++, m4);
+          this.collisions.addStaticCircle(p.x, p.z, 0.38, 'pole');
+        }
+        poleInst.instanceMatrix.needsUpdate = true;
+        this.scene.add(poleInst);
+
+        // 5. أشجار الصنوبر الهندسية (InstancedMesh — صفر حمل على المعالج)
+        const trees = [];
+        for (let a = 0; a < 2000 && trees.length < 180; a++) {
+          const x = -125 + Math.random() * 480;
+          const z = -280 + Math.random() * 560;
+          if (!this._isFarFromTrack(x, z, bo + 7.5)) continue;
+          trees.push({ x, z, s: 0.85 + Math.random() * 0.9 });
+        }
+        const trunkInst = new THREE.InstancedMesh(
+          new THREE.CylinderGeometry(0.34, 0.52, 3.2, 8),
+          new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.9 }),
+          trees.length
+        );
+        const leafInst = new THREE.InstancedMesh(
+          new THREE.ConeGeometry(3.1, 9.6, 8),
+          new THREE.MeshStandardMaterial({ color: 0x2d6a3e, roughness: 0.82 }),
+          trees.length
+        );
+        const q = new THREE.Quaternion(), sc = new THREE.Vector3(), v = new THREE.Vector3();
+        trees.forEach((t, i) => {
+          sc.set(t.s, t.s, t.s);
+          v.set(t.x, 1.3 * t.s, t.z);
+          m4.compose(v, q, sc);
+          trunkInst.setMatrixAt(i, m4);
+          v.set(t.x, 6.2 * t.s, t.z);
+          m4.compose(v, q, sc);
+          leafInst.setMatrixAt(i, m4);
+          this.collisions.addStaticCircle(t.x, t.z, 0.55 * t.s, 'tree');
+        });
+        trunkInst.instanceMatrix.needsUpdate = true;
+        leafInst.instanceMatrix.needsUpdate = true;
+        this.scene.add(trunkInst, leafInst);
+
+        // 6. سلسلة جبال نهارية مشرقة في الأفق وغيوم بيضاء ناعمة
+        const mtnMat = new THREE.MeshStandardMaterial({ color: 0x648368, roughness: 0.95 });
+        for (let i = 0; i < 28; i++) {
+          const ang = (i / 28) * Math.PI * 2;
+          const dist = 310 + Math.random() * 140;
+          const h = 42 + Math.random() * 78;
+          const r = 64 + Math.random() * 52;
+          const mtn = new THREE.Mesh(new THREE.ConeGeometry(r, h, 7), mtnMat);
+          mtn.position.set(100 + Math.cos(ang) * dist, h * 0.42, Math.sin(ang) * dist);
+          this.scene.add(mtn);
+        }
+
+        const cloudMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.88 });
+        for (let i = 0; i < 18; i++) {
+          const cg = new THREE.Group();
+          const b1 = new THREE.Mesh(new THREE.IcosahedronGeometry(14, 0), cloudMat);
+          const b2 = new THREE.Mesh(new THREE.IcosahedronGeometry(10, 0), cloudMat);
+          b2.position.set(12, -2, 3);
+          const b3 = new THREE.Mesh(new THREE.IcosahedronGeometry(9, 0), cloudMat);
+          b3.position.set(-11, -3, -2);
+          cg.add(b1, b2, b3);
+          cg.scale.set(1.6, 0.55, 1.1);
+          cg.position.set(-160 + Math.random() * 540, 88 + Math.random() * 42, -240 + Math.random() * 520);
+          this.scene.add(cg);
+        }
+      }
+    }
+
+    // =========================================================================
+    // 6. CockpitBuilder — قمرة قيادة GT دقيقة بدون أي تداخل + شاشة HUD + لوحة VR عائمة
+    // =========================================================================
+    class CockpitBuilder {
+      constructor(textures, maxAnisotropy) {
+        this.textures = textures;
+        this.maxAnisotropy = maxAnisotropy;
+        this.root = new THREE.Group();
+        this.steeringWheel = null;
+        this.rpmLeds = [];
+        this.wiperL = null;
+        this.wiperR = null;
+        this.wiperPhase = 0;
+        this.hudCanvas = null;
+        this.hudCtx = null;
+        this.hudTex = null;
+        this.vrPanelMesh = null;
+        this.vrPanelCtx = null;
+        this.vrPanelTex = null;
+      }
+
+      build() {
+        const carbonMat = new THREE.MeshStandardMaterial({ map: this.textures.createCarbonFiber(), roughness: 0.42, metalness: 0.32 });
+        const alcantaraMat = new THREE.MeshStandardMaterial({ color: 0x1e2532, roughness: 0.85, metalness: 0.05 });
+        const metalMat = new THREE.MeshStandardMaterial({ map: this.textures.createBrushedAluminum(), roughness: 0.25, metalness: 0.82 });
+        const hoodMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.18, metalness: 0.52 });
+
+        // غطاء المحرك الأمامي (منخفض وواضح)
+        const hood = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.14, 1.65), hoodMat);
+        hood.position.set(0, 0.80, -1.96);
+        this.root.add(hood);
+
+        // لوحة القيادة المنخفضة (أعلى سطح y=0.95 — رؤية مفتوحة تماماً من عين السائق y=1.34)
+        const dashBase = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.32, 0.54), alcantaraMat);
+        dashBase.position.set(0, 0.78, -0.78);
+        const dashTop = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.03, 0.52), carbonMat);
+        dashTop.position.set(0, 0.95, -0.78);
+        this.root.add(dashBase, dashTop);
+
+        // عمود المقود
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.062, 0.25, 16), alcantaraMat);
+        col.rotation.x = Math.PI / 2 - 0.18;
+        col.position.set(0, 0.93, -0.47);
+        this.root.add(col);
+
+        // المقود الرياضي المنحوت + عتلات تبديل السرعة + أضواء RPM
+        this.steeringWheel = new THREE.Group();
+        this.steeringWheel.position.set(0, 0.96, -0.34);
+        this.steeringWheel.rotation.x = -0.18;
+
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.023, 18, 48), alcantaraMat);
+        const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.056, 0.035, 20), carbonMat);
+        hub.rotation.x = Math.PI / 2;
+
+        const spL = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.034, 0.016), metalMat);
+        spL.position.set(-0.105, 0, 0);
+        const spR = spL.clone(); spR.position.x = 0.105;
+        const spB = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.135, 0.016), metalMat);
+        spB.position.set(0, -0.105, 0);
+
+        const padL = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.088, 0.008), metalMat);
+        padL.position.set(-0.118, 0.03, -0.034);
+        const padR = padL.clone(); padR.position.x = 0.118;
+
+        for (let i = 0; i < 7; i++) {
+          const mat = new THREE.MeshBasicMaterial({ color: 0x334155 });
+          const led = new THREE.Mesh(new THREE.SphereGeometry(0.0075, 10, 10), mat);
+          led.position.set((i - 3) * 0.023, 0.183, 0.02);
+          this.steeringWheel.add(led);
+          this.rpmLeds.push(mat);
+        }
+
+        this.steeringWheel.add(rim, hub, spL, spR, spB, padL, padR);
+        this.root.add(this.steeringWheel);
+
+        // أعمدة الزجاج الجانبية النحيفة وإطار السقف (بدون أي عائق للرؤية)
+        const pGeo = new THREE.CylinderGeometry(0.034, 0.042, 1.05, 14);
+        const pL = new THREE.Mesh(pGeo, alcantaraMat);
+        pL.position.set(-0.84, 1.36, -0.62);
+        pL.rotation.set(0.64, 0, -0.08);
+        const pR = new THREE.Mesh(pGeo, alcantaraMat);
+        pR.position.set(0.84, 1.36, -0.62);
+        pR.rotation.set(0.64, 0, 0.08);
+        const roof = new THREE.Mesh(new THREE.BoxGeometry(1.64, 0.07, 0.15), alcantaraMat);
+        roof.position.set(0, 1.76, -0.26);
+        this.root.add(pL, pR, roof);
+
+        // مساحات الزجاج الخارجية (مستوى مستقل تماماً z=-1.04)
+        const wMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5 });
+        this.wiperL = new THREE.Group();
+        this.wiperL.position.set(-0.42, 0.99, -1.04);
+        this.wiperL.rotation.x = -0.56;
+        const bL = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.56, 0.012), wMat);
+        bL.position.y = 0.28;
+        this.wiperL.add(bL);
+
+        this.wiperR = new THREE.Group();
+        this.wiperR.position.set(0.28, 0.99, -1.04);
+        this.wiperR.rotation.x = -0.56;
+        const bR = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.56, 0.012), wMat);
+        bR.position.y = 0.28;
+        this.wiperR.add(bR);
+        this.root.add(this.wiperL, this.wiperR);
+
+        // شاشة العداد الزجاجية العائمة فائقة الوضوح (HUD)
+        this.hudCanvas = document.createElement('canvas');
+        this.hudCanvas.width = 640;
+        this.hudCanvas.height = 256;
+        this.hudCtx = this.hudCanvas.getContext('2d');
+        this.hudTex = new THREE.CanvasTexture(this.hudCanvas);
+        this.hudTex.minFilter = THREE.LinearMipmapLinearFilter;
+        this.hudTex.anisotropy = this.maxAnisotropy;
+
+        const hudMesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.62, 0.25),
+          new THREE.MeshBasicMaterial({ map: this.hudTex, transparent: true, opacity: 0.96, depthWrite: false })
+        );
+        hudMesh.position.set(0, 1.11, -0.76);
+        hudMesh.rotation.x = -0.06;
+        this.root.add(hudMesh);
+
+        // لوحة تحكم VR عائمة داخل القمرة (تظهر في وضع القائمة أو نهاية السباق داخل النظارة)
+        const vrC = document.createElement('canvas');
+        vrC.width = 512; vrC.height = 256;
+        this.vrPanelCtx = vrC.getContext('2d');
+        this.vrPanelTex = new THREE.CanvasTexture(vrC);
+        this.vrPanelTex.anisotropy = this.maxAnisotropy;
+        this.vrPanelMesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.74, 0.37),
+          new THREE.MeshBasicMaterial({ map: this.vrPanelTex, transparent: true, depthWrite: false })
+        );
+        this.vrPanelMesh.position.set(0, 1.38, -0.92);
+        this.vrPanelMesh.visible = false;
+        this.root.add(this.vrPanelMesh);
+
+        return this.root;
+      }
+
+      updateVRPanel(visible, title, subtitle, actionHint) {
+        this.vrPanelMesh.visible = visible;
+        if (!visible) return;
+        const ctx = this.vrPanelCtx;
+        ctx.clearRect(0, 0, 512, 256);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.8)';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.roundRect(10, 10, 492, 236, 26);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 42px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(title, 256, 86);
+
+        ctx.fillStyle = '#38bdf8';
+        ctx.font = '700 24px sans-serif';
+        ctx.fillText(subtitle, 256, 134);
+
+        ctx.fillStyle = '#fbbf24';
+        ctx.font = '800 22px sans-serif';
+        ctx.fillText(actionHint, 256, 198);
+        this.vrPanelTex.needsUpdate = true;
+      }
+
+      updateWipers(dt, active) {
+        if (active) {
+          this.wiperPhase += dt * 3.8;
+          const ang = -0.1 + Math.sin(this.wiperPhase) * 0.82;
+          this.wiperL.rotation.z = ang;
+          this.wiperR.rotation.z = ang;
+        } else {
+          this.wiperL.rotation.z += (-1.05 - this.wiperL.rotation.z) * Math.min(1, dt * 6);
+          this.wiperR.rotation.z += (-1.05 - this.wiperR.rotation.z) * Math.min(1, dt * 6);
+        }
+      }
+
+      updateHUD({ speedKmh, gear, rpmNorm, lap, position, nitro, lapTimeSec, trackSamples, bounds, playerPos, rivals }) {
+        const ctx = this.hudCtx;
+        ctx.clearRect(0, 0, 640, 256);
+
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+        ctx.beginPath();
+        ctx.roundRect(8, 8, 624, 240, 22);
+        ctx.fill();
+
+        // السرعة والغيار
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 80px sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(Math.round(speedKmh).toString().padStart(3, '0'), 26, 102);
+
+        ctx.fillStyle = '#38bdf8';
+        ctx.font = '700 20px sans-serif';
+        ctx.fillText('KM/H', 186, 100);
+
+        ctx.fillStyle = '#fbbf24';
+        ctx.font = '900 40px sans-serif';
+        ctx.fillText(`G${gear}`, 265, 100);
+
+        // اللفة، المركز، وزمن اللفة
+        ctx.fillStyle = '#e0f2fe';
+        ctx.font = '800 24px sans-serif';
+        ctx.fillText(`LAP ${Math.min(lap, GameConfig.RACE.TOTAL_LAPS)}/${GameConfig.RACE.TOTAL_LAPS}`, 26, 146);
+
+        ctx.fillStyle = '#34d399';
+        ctx.fillText(`POS ${position}/4`, 166, 146);
+
+        ctx.fillStyle = '#cbd5e1';
+        ctx.font = '700 20px sans-serif';
+        const m = Math.floor(lapTimeSec / 60);
+        const s = (lapTimeSec % 60).toFixed(1).padStart(4, '0');
+        ctx.fillText(`TIME ${String(m).padStart(2, '0')}:${s}`, 26, 180);
+
+        // شريط النيترو
+        ctx.fillStyle = '#fde68a';
+        ctx.font = '700 18px sans-serif';
+        ctx.fillText('NITRO', 26, 222);
+        ctx.fillStyle = 'rgba(30, 41, 59, 0.92)';
+        ctx.fillRect(94, 206, 290, 18);
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(94, 206, 290 * (nitro / 100), 18);
+
+        // الخريطة المصغرة الفورية (Real-Time Mini-Map)
+        const mx0 = 425, my0 = 26, mw = 185, mh = 200;
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.85)';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        for (let i = 0; i <= trackSamples.length; i += 8) {
+          const p = trackSamples[i % trackSamples.length].point;
+          const px = mx0 + ((p.x - bounds.minX) / (bounds.maxX - bounds.minX)) * mw;
+          const py = my0 + ((p.z - bounds.minZ) / (bounds.maxZ - bounds.minZ)) * mh;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.stroke();
+
+        for (let i = 0; i < rivals.length; i++) {
+          const ap = rivals[i].mesh.position;
+          const px = mx0 + ((ap.x - bounds.minX) / (bounds.maxX - bounds.minX)) * mw;
+          const py = my0 + ((ap.z - bounds.minZ) / (bounds.maxZ - bounds.minZ)) * mh;
+          ctx.fillStyle = '#' + rivals[i].color.toString(16).padStart(6, '0');
+          ctx.beginPath();
+          ctx.arc(px, py, 4.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        const ppx = mx0 + ((playerPos.x - bounds.minX) / (bounds.maxX - bounds.minX)) * mw;
+        const ppy = my0 + ((playerPos.z - bounds.minZ) / (bounds.maxZ - bounds.minZ)) * mh;
+        ctx.fillStyle = '#ef4444';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(ppx, ppy, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        this.hudTex.needsUpdate = true;
+
+        // أضواء RPM على المقود
+        const lit = Math.floor(rpmNorm * 7.5);
+        for (let i = 0; i < this.rpmLeds.length; i++) {
+          if (i < lit) this.rpmLeds[i].color.setHex(i < 3 ? 0x22c55e : (i < 5 ? 0xfacc15 : 0xef4444));
+          else this.rpmLeds[i].color.setHex(0x334155);
+        }
+      }
+    }
+
+    // =========================================================================
+    // 7. WeatherAndLightingSystem — إضاءة نهارية صافية + مطر نهاري لطيف اختياري
+    // =========================================================================
+    class WeatherAndLightingSystem {
+      constructor(scene, renderer) {
+        this.scene = scene;
+        this.renderer = renderer;
+        this.isRain = false;
+
+        this._buildEnvironmentMap();
+        this._buildLightsAndSky();
+        this._buildRainPool();
+        this.setWeather(false);
+      }
+
+      _buildEnvironmentMap() {
+        const pmrem = new THREE.PMREMGenerator(this.renderer);
+        const envScene = new THREE.Scene();
+        envScene.background = new THREE.Color(0xbfe0ff);
+        const panel = new THREE.Mesh(
+          new THREE.PlaneGeometry(60, 60),
+          new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide })
+        );
+        panel.position.set(0, 20, 0);
+        panel.rotation.x = Math.PI / 2;
+        envScene.add(panel);
+        this.scene.environment = pmrem.fromScene(envScene, 0.04).texture;
+        pmrem.dispose();
+      }
+
+      _buildLightsAndSky() {
+        this.hemiLight = new THREE.HemisphereLight(0xf0f9ff, 0x6b8e5a, 1.25);
+        this.scene.add(this.hemiLight);
+
+        this.sunLight = new THREE.DirectionalLight(0xfffbeb, 1.75);
+        this.sunLight.position.set(60, 95, 45);
+        this.sunLight.castShadow = true;
+        this.sunLight.shadow.mapSize.width = GameConfig.GRAPHICS.SHADOW_MAP_SIZE;
+        this.sunLight.shadow.mapSize.height = GameConfig.GRAPHICS.SHADOW_MAP_SIZE;
+        this.sunLight.shadow.camera.near = 10;
+        this.sunLight.shadow.camera.far = 260;
+        const d = GameConfig.GRAPHICS.SHADOW_EXTENT;
+        this.sunLight.shadow.camera.left = -d;
+        this.sunLight.shadow.camera.right = d;
+        this.sunLight.shadow.camera.top = d;
+        this.sunLight.shadow.camera.bottom = -d;
+        this.sunLight.shadow.bias = -0.00035;
+        this.sunLight.shadow.normalBias = 0.025;
+        this.scene.add(this.sunLight);
+        this.scene.add(this.sunLight.target);
+
+        this.skyUniforms = {
+          uZenith: { value: new THREE.Color(0x3b82f6) },
+          uHorizon: { value: new THREE.Color(0xdbeafe) }
+        };
+        const sky = new THREE.Mesh(
+          new THREE.SphereGeometry(650, 32, 20),
+          new THREE.ShaderMaterial({
+            side: THREE.BackSide,
+            depthWrite: false,
+            uniforms: this.skyUniforms,
+            vertexShader: `
+              varying vec3 vPos;
+              void main() {
+                vec4 wp = modelMatrix * vec4(position, 1.0);
+                vPos = wp.xyz;
+                gl_Position = projectionMatrix * viewMatrix * wp;
+              }
+            `,
+            fragmentShader: `
+              uniform vec3 uZenith;
+              uniform vec3 uHorizon;
+              varying vec3 vPos;
+              void main() {
+                float h = clamp(normalize(vPos).y, 0.0, 1.0);
+                vec3 col = mix(uHorizon, uZenith, pow(h, 0.65));
+                gl_FragColor = vec4(col, 1.0);
+              }
+            `
+          })
+        );
+        this.scene.add(sky);
+      }
+
+      _buildRainPool() {
+        const count = GameConfig.GRAPHICS.RAIN_COUNT;
+        const geo = new THREE.BufferGeometry();
+        this.rainPos = new Float32Array(count * 6);
+        this.rainVel = new Float32Array(count);
+        for (let i = 0; i < count; i++) {
+          const rx = (Math.random() - 0.5) * 66;
+          const ry = Math.random() * 32;
+          const rz = (Math.random() - 0.5) * 66;
+          this.rainVel[i] = 24 + Math.random() * 10;
+          this.rainPos[i * 6] = rx;
+          this.rainPos[i * 6 + 1] = ry;
+          this.rainPos[i * 6 + 2] = rz;
+          this.rainPos[i * 6 + 3] = rx;
+          this.rainPos[i * 6 + 4] = ry - 1.0;
+          this.rainPos[i * 6 + 5] = rz;
+        }
+        geo.setAttribute('position', new THREE.BufferAttribute(this.rainPos, 3));
+        this.rainMesh = new THREE.LineSegments(
+          geo,
+          new THREE.LineBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.36, depthWrite: false })
+        );
+        this.rainMesh.frustumCulled = false;
+        this.rainMesh.visible = false;
+        this.scene.add(this.rainMesh);
+      }
+
+      setWeather(isRain, roadMat = null) {
+        this.isRain = isRain;
+        this.rainMesh.visible = isRain;
+
+        if (isRain) {
+          // نهار غائم مشرق وممطر بلطف — بدون ظلام أو صواعق أو رعد نهائياً
+          this.skyUniforms.uZenith.value.setHex(0x8fa8c8);
+          this.skyUniforms.uHorizon.value.setHex(0xdce6f2);
+          this.scene.background = new THREE.Color(0xcbd5e1);
+          this.scene.fog = new THREE.FogExp2(0xcbd5e1, 0.0019);
+          this.sunLight.intensity = 1.25;
+          this.hemiLight.intensity = 1.35;
+          if (roadMat) { roadMat.roughness = 0.28; roadMat.metalness = 0.26; }
+        } else {
+          // نهار مشمس صافٍ ومشرق
+          this.skyUniforms.uZenith.value.setHex(0x3b82f6);
+          this.skyUniforms.uHorizon.value.setHex(0xdbeafe);
+          this.scene.background = new THREE.Color(0xdbeafe);
+          this.scene.fog = new THREE.FogExp2(0xdbeafe, 0.0011);
+          this.sunLight.intensity = 1.75;
+          this.hemiLight.intensity = 1.25;
+          if (roadMat) { roadMat.roughness = 0.62; roadMat.metalness = 0.08; }
+        }
+      }
+
+      update(dt, playerPos, playerHeading, playerSpeed) {
+        // Texel-Snapping لظلال ثابتة بدون أي ارتعاش
+        const texel = (GameConfig.GRAPHICS.SHADOW_EXTENT * 2) / GameConfig.GRAPHICS.SHADOW_MAP_SIZE;
+        const sx = Math.round(playerPos.x / texel) * texel;
+        const sz = Math.round(playerPos.z / texel) * texel;
+        this.sunLight.position.set(sx + 60, playerPos.y + 95, sz + 45);
+        this.sunLight.target.position.set(sx, playerPos.y, sz);
+
+        if (!this.isRain) return;
+        const count = GameConfig.GRAPHICS.RAIN_COUNT;
+        const vx = -Math.sin(playerHeading) * playerSpeed * 0.028;
+        const vz = -Math.cos(playerHeading) * playerSpeed * 0.028;
+        for (let i = 0; i < count; i++) {
+          const idx = i * 6;
+          let x = this.rainPos[idx];
+          let y = this.rainPos[idx + 1] - this.rainVel[i] * dt;
+          let z = this.rainPos[idx + 2];
+          if (y < playerPos.y - 1 || Math.abs(x - playerPos.x) > 34 || Math.abs(z - playerPos.z) > 34) {
+            x = playerPos.x + (Math.random() - 0.5) * 64;
+            y = playerPos.y + 24 + Math.random() * 12;
+            z = playerPos.z + (Math.random() - 0.5) * 64;
+          }
+          this.rainPos[idx] = x;
+          this.rainPos[idx + 1] = y;
+          this.rainPos[idx + 2] = z;
+          this.rainPos[idx + 3] = x - vx;
+          this.rainPos[idx + 4] = y - 1.05;
+          this.rainPos[idx + 5] = z - vz;
+        }
+        this.rainMesh.geometry.attributes.position.needsUpdate = true;
+      }
+    }
+
+    // =========================================================================
+    // 8. PhysicsAndAISystem — فيزياء ثابتة 120Hz (Zero GC) و3 منافسين ذكاء اصطناعي
+    // =========================================================================
+    class PhysicsAndAISystem {
+      constructor(scene, track, collisions, audio) {
+        this.scene = scene;
+        this.track = track;
+        this.collisions = collisions;
+        this.audio = audio;
+
+        this._v1 = new THREE.Vector3();
+        this._v2 = new THREE.Vector3();
+        this._up = new THREE.Vector3(0, 1, 0);
+
+        this.player = {
+          pos: new THREE.Vector3(),
+          heading: 0,
+          speed: 0,
+          steerAngle: 0,
+          nitro: 100,
+          isBoosting: false,
+          lap: 1,
+          nextCheckpoint: 1,
+          trackIndex: 0,
+          totalProgress: 0,
+          gear: 1,
+          rpmNorm: 0,
+          scrubIntensity: 0,
+          lastImpactTime: 0
+        };
+
+        this.rivals = [];
+        this._buildRivals();
+      }
+
+      _createRivalMesh(primaryHex, accentHex) {
+        const g = new THREE.Group();
+        const bodyMat = new THREE.MeshStandardMaterial({ color: primaryHex, roughness: 0.22, metalness: 0.5 });
+        const accMat = new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.3, metalness: 0.35 });
+        const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.4 });
+        const tireMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.8 });
+        const rimMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.2, metalness: 0.85 });
+
+        const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.62, 4.4), bodyMat);
+        chassis.position.set(0, 0.58, 0); chassis.castShadow = true;
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.64, 4.44), accMat);
+        stripe.position.set(0, 0.59, 0);
+        const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.54, 1.78), darkMat);
+        cabin.position.set(0, 1.12, 0.1); cabin.castShadow = true;
+        const wing = new THREE.Mesh(new THREE.BoxGeometry(2.18, 0.1, 0.52), accMat);
+        wing.position.set(0, 1.36, 1.92);
+
+        const tailMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+        const tL = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.15, 0.08), tailMat);
+        tL.position.set(-0.66, 0.7, 2.22);
+        const tR = tL.clone(); tR.position.x = 0.66;
+        g.add(chassis, stripe, cabin, wing, tL, tR);
+
+        const wheels = [];
+        const wGeo = new THREE.CylinderGeometry(0.41, 0.41, 0.36, 16);
+        wGeo.rotateZ(Math.PI / 2);
+        const rGeo = new THREE.CylinderGeometry(0.23, 0.23, 0.39, 12);
+        rGeo.rotateZ(Math.PI / 2);
+        [[-1.1, 0.41, -1.35], [1.1, 0.41, -1.35], [-1.1, 0.41, 1.35], [1.1, 0.41, 1.35]].forEach(([x, y, z]) => {
+          const wg = new THREE.Group();
+          wg.position.set(x, y, z);
+          wg.add(new THREE.Mesh(wGeo, tireMat), new THREE.Mesh(rGeo, rimMat));
+          g.add(wg);
+          wheels.push(wg);
+        });
+        return { mesh: g, wheels, tailMat };
+      }
+
+      _buildRivals() {
+        const cfgs = [
+          { color: 0x2563eb, accent: 0xf8fafc, baseSpeed: 49.5, lane: -3.6, startT: 0.012 },
+          { color: 0xeab308, accent: 0x0f172a, baseSpeed: 46.8, lane: 3.6, startT: 0.022 },
+          { color: 0x10b981, accent: 0xfef08a, baseSpeed: 44.6, lane: -1.4, startT: 0.032 }
+        ];
+        cfgs.forEach((c) => {
+          const built = this._createRivalMesh(c.color, c.accent);
+          this.scene.add(built.mesh);
+          this.rivals.push({
+            ...c,
+            mesh: built.mesh,
+            wheels: built.wheels,
+            tailMat: built.tailMat,
+            t: c.startT,
+            currentLane: c.lane,
+            totalProgress: c.startT,
+            speed: 0,
+            velBump: new THREE.Vector3()
+          });
+        });
+      }
+
+      reset() {
+        const startIdx = GameConfig.TRACK.SAMPLES - 2;
+        const s = this.track.samples[startIdx];
+        this.player.pos.copy(s.point).addScaledVector(s.right, 2.4);
+        this.player.heading = Math.atan2(-s.tangent.x, -s.tangent.z);
+        this.player.speed = 0;
+        this.player.steerAngle = 0;
+        this.player.nitro = 100;
+        this.player.isBoosting = false;
+        this.player.lap = 1;
+        this.player.nextCheckpoint = 1;
+        this.player.trackIndex = startIdx;
+        this.player.totalProgress = 0;
+        this.player.gear = 1;
+        this.player.rpmNorm = 0;
+        this.player.scrubIntensity = 0;
+
+        this.rivals.forEach((ai) => {
+          ai.t = ai.startT;
+          ai.currentLane = ai.lane;
+          ai.totalProgress = ai.startT;
+          ai.speed = 0;
+          ai.velBump.set(0, 0, 0);
+          this._updateRivalTransform(ai, 0);
+        });
+        this.collisions.resetCones();
+      }
+
+      _findClosestSample(pos, hint) {
+        const N = GameConfig.TRACK.SAMPLES;
+        let best = hint, bestSq = Infinity;
+        for (let off = -28; off <= 28; off++) {
+          const idx = (hint + off + N) % N;
+          const p = this.track.samples[idx].point;
+          const dx = p.x - pos.x, dz = p.z - pos.z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < bestSq) { bestSq = dSq; best = idx; }
+        }
+        return best;
+      }
+
+      _updateRivalTransform(ai, dt) {
+        const pt = this.track.curve.getPointAt(ai.t % 1);
+        const tan = this.track.curve.getTangentAt(ai.t % 1).normalize();
+        const right = this._v1.crossVectors(tan, this._up).normalize();
+        ai.mesh.position.copy(pt).addScaledVector(right, ai.currentLane).add(ai.velBump);
+        ai.velBump.multiplyScalar(Math.pow(0.05, dt));
+        this._v2.copy(ai.mesh.position).add(tan);
+        ai.mesh.lookAt(this._v2);
+        ai.mesh.rotateY(Math.PI);
+        const spin = ai.speed * dt * 2.2;
+        for (let i = 0; i < ai.wheels.length; i++) ai.wheels[i].rotation.x -= spin;
+      }
+
+      step(dt, controls, isRacing, callbacks) {
+        const p = this.player;
+        const P = GameConfig.PHYSICS;
+        p.scrubIntensity = 0;
+
+        if (isRacing) {
+          const canBoost = controls.boost && p.nitro > 2 && p.speed > 8;
+          p.isBoosting = canBoost;
+          p.nitro = canBoost ? Math.max(0, p.nitro - P.NITRO_DRAIN * dt) : Math.min(100, p.nitro + P.NITRO_REGEN * dt);
+
+          const maxSpd = canBoost ? P.BOOST_MAX_SPEED : P.MAX_SPEED;
+          const accel = canBoost ? P.BOOST_ACCEL : P.ACCEL;
+
+          if (controls.throttle > 0.02) {
+            p.speed += accel * controls.throttle * dt;
+          }
+          if (controls.brake > 0.02) {
+            p.speed -= (p.speed > 0 ? P.BRAKE_DECEL : 16) * controls.brake * dt;
+          }
+          if (controls.throttle <= 0.02 && controls.brake <= 0.02) {
+            p.speed *= Math.pow(P.COAST_DRAG, dt);
+            if (Math.abs(p.speed) < 0.15) p.speed = 0;
+          }
+          p.speed = Math.max(P.REVERSE_MAX, Math.min(maxSpd, p.speed));
+
+          const kmh = Math.abs(p.speed) * 3.6;
+          p.gear = Math.min(6, Math.max(1, Math.floor(kmh / 42) + 1));
+          p.rpmNorm = Math.min(1, ((kmh % 42) / 42) * 0.72 + (kmh / 260) * 0.28);
+
+          p.steerAngle += (controls.steer - p.steerAngle) * Math.min(1, dt * P.STEER_RESPONSE);
+          const spdFactor = Math.min(1, Math.abs(p.speed) / 9);
+          const dirSign = p.speed >= 0 ? 1 : -1;
+          const turnRate = P.TURN_RATE * spdFactor * (1 - Math.abs(p.speed) / 160);
+          p.heading += p.steerAngle * turnRate * dirSign * dt;
+
+          if (Math.abs(p.steerAngle) > 0.55 && p.speed > 26) {
+            p.scrubIntensity = Math.min(1, (Math.abs(p.steerAngle) - 0.55) * (p.speed / 50));
+          }
+
+          const fwdX = -Math.sin(p.heading);
+          const fwdZ = -Math.cos(p.heading);
+          p.pos.x += fwdX * p.speed * dt;
+          p.pos.z += fwdZ * p.speed * dt;
+
+          const prevIdx = p.trackIndex;
+          p.trackIndex = this._findClosestSample(p.pos, p.trackIndex);
+          const s = this.track.samples[p.trackIndex];
+          p.pos.y += (s.point.y - p.pos.y) * Math.min(1, dt * 18);
+
+          this._v1.copy(p.pos).sub(s.point);
+          const lateral = this._v1.dot(s.right);
+          const absLat = Math.abs(lateral);
+
+          if (absLat > GameConfig.TRACK.ROAD_WIDTH * 0.5 + GameConfig.TRACK.KERB_WIDTH) {
+            p.speed *= Math.pow(P.OFFTRACK_DRAG, dt);
+          }
+
+          // حل اصطدام الحواجز المستمرة بدون اختراق (Zero Tunneling)
+          const maxLat = GameConfig.TRACK.BARRIER_OFFSET - P.CAR_RADIUS;
+          if (absLat > maxLat) {
+            const side = Math.sign(lateral);
+            p.pos.addScaledVector(s.right, side * maxLat - lateral);
+            const wallHeading = Math.atan2(-s.tangent.x, -s.tangent.z);
+            let diff = wallHeading - p.heading;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            p.heading += diff * 0.25;
+
+            const force = Math.min(1, Math.abs(p.speed) / 45);
+            p.speed *= 0.85;
+            this._triggerImpact(force, p.pos.x + s.right.x * side * 1.1, p.pos.y + 0.65, p.pos.z + s.right.z * side * 1.1, callbacks.onImpact);
+          }
+
+          // اصطدام الأجسام الصلبة الثابتة + الأقماع الديناميكية
+          this.collisions.resolveStatic(p, (f, x, y, z) => this._triggerImpact(f, x, y, z, callbacks.onImpact));
+          this.collisions.updateCones(dt, p, fwdX, fwdZ, () => this.audio.playImpact(0.22));
+
+          // نقاط التفتيش واللفات
+          this._checkCheckpoints(prevIdx, p.trackIndex, callbacks);
+          p.totalProgress = (p.lap - 1) + (p.trackIndex / GameConfig.TRACK.SAMPLES);
+
+          // تحديث المنافسين والاصطدام بين السيارات
+          for (let i = 0; i < this.rivals.length; i++) {
+            const ai = this.rivals[i];
+            const diff = p.totalProgress - ai.totalProgress;
+            const targetSpd = ai.baseSpeed + Math.max(-4, Math.min(5.5, diff * 18));
+            ai.tailMat.color.setHex(targetSpd < ai.speed - 1.5 ? 0xff2222 : 0x991b1b);
+            ai.speed += (targetSpd - ai.speed) * Math.min(1, dt * 2.5);
+            ai.t += (ai.speed * dt) / this.track.totalLength;
+            ai.totalProgress = ai.t;
+            const desiredLane = ai.lane + Math.sin(performance.now() * 0.0005 + i * 2) * 1.4;
+            ai.currentLane += (desiredLane - ai.currentLane) * dt * 1.5;
+            this._updateRivalTransform(ai, dt);
+
+            // اصطدام اللاعب مع المنافس
+            this._v1.copy(p.pos).sub(ai.mesh.position);
+            this._v1.y = 0;
+            const dSq = this._v1.lengthSq();
+            const minD = 2.65;
+            if (dSq < minD * minD && dSq > 0.0001) {
+              const d = Math.sqrt(dSq);
+              const ov = minD - d;
+              this._v1.divideScalar(d);
+              p.pos.addScaledVector(this._v1, ov * 0.65);
+              ai.velBump.addScaledVector(this._v1, -ov * 0.65);
+              p.speed = p.speed * 0.65 + ai.speed * 0.35;
+              this._triggerImpact(0.7, (p.pos.x + ai.mesh.position.x) * 0.5, p.pos.y + 0.7, (p.pos.z + ai.mesh.position.z) * 0.5, callbacks.onImpact);
+            }
+          }
+        } else {
+          p.isBoosting = false;
+          p.speed *= Math.pow(0.18, dt);
+        }
+
+        // تحديث وميض بوابات التفتيش
+        for (let i = 0; i < this.track.checkpoints.length; i++) {
+          const cp = this.track.checkpoints[i];
+          if (cp.flashTimer > 0) {
+            cp.flashTimer -= dt;
+            cp.glowMat.color.setHex(cp.flashTimer > 0 ? 0xffffff : (cp.cpNum === 0 ? 0x0284c7 : 0x06b6d4));
+          }
+        }
+      }
+
+      _triggerImpact(force, x, y, z, onImpactCb) {
+        const now = performance.now();
+        if (now - this.player.lastImpactTime > 150 && force > 0.12) {
+          this.player.lastImpactTime = now;
+          this.audio.playImpact(force);
+          this.collisions.spawnSparks(x, y, z, 15);
+          if (onImpactCb) onImpactCb(force);
+        }
+      }
+
+      _checkCheckpoints(prevIdx, curIdx, callbacks) {
+        const target = this.track.checkpoints[this.player.nextCheckpoint];
+        if (!target) return;
+        const N = GameConfig.TRACK.SAMPLES;
+        let passed = false;
+        if (target.index === 0) {
+          if (prevIdx > N * 0.8 && curIdx < N * 0.2) passed = true;
+        } else if (prevIdx < target.index && curIdx >= target.index) {
+          passed = true;
+        }
+        if (passed) {
+          target.flashTimer = 0.45;
+          if (this.player.nextCheckpoint === 0) {
+            callbacks.onLapComplete();
+          } else {
+            this.player.nextCheckpoint = (this.player.nextCheckpoint + 1) % this.track.checkpoints.length;
+            callbacks.onCheckpoint();
+          }
+        }
+      }
+
+      getPosition() {
+        let pos = 1;
+        for (let i = 0; i < this.rivals.length; i++) {
+          if (this.rivals[i].totalProgress > this.player.totalProgress) pos++;
+        }
+        return pos;
+      }
+    }
+
+    // =========================================================================
+    // 9. InputAndVRSystem — دعم WebXR الحقيقي لنظارات Meta Quest + تحكم الحاسوب
+    // =========================================================================
+    class InputAndVRSystem {
+      constructor(renderer, camera, xrRig, callbacks) {
+        this.renderer = renderer;
+        this.camera = camera;
+        this.xrRig = xrRig;
+        this.callbacks = callbacks;
+
+        this.isVRPresenting = false;
+        this.xrSupported = false;
+        this.keys = { up: false, down: false, left: false, right: false, boost: false };
+        this.mouseX = 0;
+        this.mouseY = 0;
+        this.headYaw = 0;
+        this.headPitch = 0;
+        this.prevButtons = { x: false, by: false, triggerStart: false };
+
+        this.controls = { throttle: 0, brake: 0, steer: 0, boost: false };
+        this._initKeyboardAndMouse();
+        this._initWebXR();
+      }
+
+      _initKeyboardAndMouse() {
+        window.addEventListener('keydown', (e) => {
+          const c = e.code;
+          if (c === 'KeyW' || c === 'ArrowUp') this.keys.up = true;
+          if (c === 'KeyS' || c === 'ArrowDown') this.keys.down = true;
+          if (c === 'KeyA' || c === 'ArrowLeft') this.keys.left = true;
+          if (c === 'KeyD' || c === 'ArrowRight') this.keys.right = true;
+          if (c === 'Space' || c === 'ShiftLeft' || c === 'ShiftRight') {
+            this.keys.boost = true;
+            if (c === 'Space') e.preventDefault();
+          }
+          if (c === 'KeyV') this.callbacks.onToggleWeather();
+          if (c === 'KeyM') this.callbacks.onToggleMusic();
+          if (c === 'KeyR') this.callbacks.onRestart();
+        });
+
+        window.addEventListener('keyup', (e) => {
+          const c = e.code;
+          if (c === 'KeyW' || c === 'ArrowUp') this.keys.up = false;
+          if (c === 'KeyS' || c === 'ArrowDown') this.keys.down = false;
+          if (c === 'KeyA' || c === 'ArrowLeft') this.keys.left = false;
+          if (c === 'KeyD' || c === 'ArrowRight') this.keys.right = false;
+          if (c === 'Space' || c === 'ShiftLeft' || c === 'ShiftRight') this.keys.boost = false;
+        });
+
+        window.addEventListener('mousemove', (e) => {
+          this.mouseX = (e.clientX / window.innerWidth) * 2 - 1;
+          this.mouseY = (e.clientY / window.innerHeight) * 2 - 1;
+        });
+      }
+
+      async _initWebXR() {
+        const btn = document.getElementById('btn-enter-vr');
+        const hudVrBtn = document.getElementById('btn-hud-vr');
+        const note = document.getElementById('vr-status-note');
+        const badge = document.getElementById('xr-badge');
+
+        if (!('xr' in navigator)) {
+          btn.disabled = true;
+          document.getElementById('vr-btn-label').textContent = 'WebXR غير متوفر بهذا المتصفح';
+          note.textContent = 'لتشغيل وضع VR، افتح هذا الرابط عبر متصفح Meta Quest Browser على النظارة.';
+          badge.textContent = 'Desktop Mode';
+          return;
+        }
+
+        try {
+          this.xrSupported = await navigator.xr.isSessionSupported('immersive-vr');
+          if (this.xrSupported) {
+            this.renderer.xr.enabled = true;
+            this.renderer.xr.setFoveation(GameConfig.VR.FOVEATION_LEVEL);
+            note.textContent = 'متصفحك يدعم WebXR! اضغط ENTER VR للدخول مباشرة داخل النظارة.';
+            badge.textContent = 'Meta Quest WebXR';
+            hudVrBtn.classList.remove('hidden');
+
+            const startXR = () => this.enterVR();
+            btn.addEventListener('click', startXR);
+            hudVrBtn.addEventListener('click', startXR);
+          } else {
+            btn.disabled = true;
+            document.getElementById('vr-btn-label').textContent = 'افتح الرابط على Meta Quest لوضع VR';
+            note.textContent = 'يمكنك اللعب الآن على الحاسوب، وعند فتح الرابط في Meta Quest سيعمل زر VR تلقائياً.';
+            badge.textContent = 'Desktop Mode';
+          }
+        } catch {
+          btn.disabled = true;
+          badge.textContent = 'Desktop Mode';
+        }
+      }
+
+      async enterVR() {
+        if (!this.xrSupported || this.isVRPresenting) return;
+        this.callbacks.onBeforeEnterVR();
+        try {
+          let session;
+          try {
+            session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor'] });
+          } catch {
+            session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local'] });
+          }
+          this.renderer.xr.setReferenceSpaceType('local');
+          await this.renderer.xr.setSession(session);
+          this.isVRPresenting = true;
+          this.recenterSeatedView();
+          session.addEventListener('end', () => {
+            this.isVRPresenting = false;
+            this.callbacks.onExitVR();
+          });
+          this.callbacks.onEnterVR();
+        } catch (err) {
+          console.warn('WebXR session failed:', err);
+        }
+      }
+
+      recenterSeatedView() {
+        // تثبيت موضع xrRig داخل مقعد السائق
+        this.xrRig.position.copy(GameConfig.VR.SEAT_POS);
+        this.xrRig.rotation.set(0, 0, 0);
+      }
+
+      poll(dt, gameStateMode) {
+        // 1. مدخلات لوحة المفاتيح الافتراضية
+        let throttle = this.keys.up ? 1 : 0;
+        let brake = this.keys.down ? 1 : 0;
+        let steer = (this.keys.left ? 1 : 0) - (this.keys.right ? 1 : 0);
+        let boost = this.keys.boost;
+
+        // 2. قراءة أذرع Meta Quest Touch عبر WebXR Gamepad API
+        const session = this.renderer.xr.getSession();
+        if (this.isVRPresenting && session) {
+          let xPressed = false, byPressed = false, triggerPressed = false;
+          for (const source of session.inputSources) {
+            const gp = source.gamepad;
+            if (!gp) continue;
+            const hand = source.handedness;
+
+            if (hand === 'right') {
+              const rTrig = gp.buttons[0] ? gp.buttons[0].value : 0;
+              const rGrip = gp.buttons[1] ? gp.buttons[1].pressed : false;
+              const btnA  = gp.buttons[4] ? gp.buttons[4].pressed : false;
+              const btnB  = gp.buttons[5] ? gp.buttons[5].pressed : false;
+              if (rTrig > 0.05) throttle = Math.max(throttle, rTrig);
+              if (rTrig > 0.65 || btnA) triggerPressed = true;
+              if (rGrip || btnA) boost = true;
+              if (btnB) byPressed = true;
+            } else if (hand === 'left') {
+              const lTrig = gp.buttons[0] ? gp.buttons[0].value : 0;
+              const stickX = gp.axes.length >= 3 ? (gp.axes[2] || gp.axes[0] || 0) : (gp.axes[0] || 0);
+              const btnX = gp.buttons[4] ? gp.buttons[4].pressed : false;
+              const btnY = gp.buttons[5] ? gp.buttons[5].pressed : false;
+              if (lTrig > 0.05) brake = Math.max(brake, lTrig);
+              if (Math.abs(stickX) > GameConfig.VR.THUMBSTICK_DEADZONE) {
+                steer = -stickX; // يسار موجب، يمين سالب
+              }
+              if (btnX) xPressed = true;
+              if (btnY) byPressed = true;
+            }
+          }
+
+          if (xPressed && !this.prevButtons.x) this.callbacks.onToggleWeather();
+          if (byPressed && !this.prevButtons.by) this.recenterSeatedView();
+          if (triggerPressed && !this.prevButtons.triggerStart && (gameStateMode === 'MENU' || gameStateMode === 'FINISHED')) {
+            this.callbacks.onVRStartTrigger();
+          }
+          this.prevButtons.x = xPressed;
+          this.prevButtons.by = byPressed;
+          this.prevButtons.triggerStart = triggerPressed;
+        } else {
+          // التفات الرأس بالماوس على الحاسوب (بدون التأثير على WebXR)
+          this.headYaw += (-this.mouseX * 0.42 - this.headYaw) * Math.min(1, dt * 8);
+          this.headPitch += (-this.mouseY * 0.18 - this.headPitch) * Math.min(1, dt * 8);
+          this.camera.rotation.set(this.headPitch, this.headYaw, 0, 'YXZ');
+        }
+
+        this.controls.throttle = throttle;
+        this.controls.brake = brake;
+        this.controls.steer = steer;
+        this.controls.boost = boost;
+        return this.controls;
+      }
+    }
+
+    // =========================================================================
+    // 10. GameApplication — المنسّق الرئيسي وآلة الحالات المنتهية (FSM)
+    // =========================================================================
+    class GameApplication {
+      constructor() {
+        this.mode = 'MENU'; // 'MENU' | 'COUNTDOWN' | 'RACING' | 'FINISHED'
+        this.raceStartTime = 0;
+        this.lapStartTime = 0;
+        this.bestLapTime = Infinity;
+        this.lastTime = performance.now();
+        this.accumulator = 0;
+        this.hudTimer = 0;
+        this.fpsFrames = 0;
+        this.fpsLast = performance.now();
+
+        this._initRendererAndScene();
+        this._initSubsystems();
+        this._bindUI();
+        this.resetRace();
+        this.renderer.setAnimationLoop(() => this._frame());
+      }
+
+      _initRendererAndScene() {
+        const container = document.getElementById('viewport');
+        this.scene = new THREE.Scene();
+
+        this.camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.06, 800);
+        this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+        this.renderer.setSize(window.innerWidth, window.innerHeight);
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, GameConfig.GRAPHICS.MAX_PIXEL_RATIO));
+        this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        this.renderer.toneMappingExposure = 1.06;
+        this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+        this.renderer.shadowMap.enabled = true;
+        this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        container.appendChild(this.renderer.domElement);
+
+        window.addEventListener('resize', () => {
+          this.camera.aspect = window.innerWidth / window.innerHeight;
+          this.camera.updateProjectionMatrix();
+          this.renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+      }
+
+      _initSubsystems() {
+        const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+        this.textures = new TextureFactory(maxAniso);
+        this.audio = new AudioEngine();
+        this.collisions = new CollisionSystem(this.scene);
+        this.track = new TrackBuilder(this.scene, this.textures, this.collisions);
+        this.track.build();
+
+        this.weather = new WeatherAndLightingSystem(this.scene, this.renderer);
+
+        // مجموعة السيارة + xrRig داخل المقعد (حركة الرأس 360 درجة مستقلة تماماً)
+        this.carRoot = new THREE.Group();
+        this.scene.add(this.carRoot);
+
+        this.cockpit = new CockpitBuilder(this.textures, maxAniso);
+        this.carRoot.add(this.cockpit.build());
+
+        this.xrRig = new THREE.Group();
+        this.xrRig.position.copy(GameConfig.VR.SEAT_POS);
+        this.xrRig.add(this.camera);
+        this.carRoot.add(this.xrRig);
+
+        this.physics = new PhysicsAndAISystem(this.scene, this.track, this.collisions, this.audio);
+
+        this.input = new InputAndVRSystem(this.renderer, this.camera, this.xrRig, {
+          onToggleWeather: () => this.toggleWeather(),
+          onToggleMusic: () => this.toggleMusic(),
+          onRestart: () => { if (this.mode === 'RACING' || this.mode === 'FINISHED') this.startCountdown(); },
+          onBeforeEnterVR: () => this.audio.init(),
+          onEnterVR: () => {
+            document.getElementById('menu-overlay').classList.add('hidden');
+            document.getElementById('desktop-hud').classList.add('hidden');
+            this.cockpit.updateVRPanel(true, 'APEX VR RACING', 'Meta Quest Ready', 'Pull Right Trigger / Press A to Start');
+          },
+          onExitVR: () => {
+            this.cockpit.updateVRPanel(false, '', '', '');
+            if (this.mode === 'MENU') document.getElementById('menu-overlay').classList.remove('hidden');
+            else if (this.mode === 'RACING') document.getElementById('desktop-hud').classList.remove('hidden');
+          },
+          onVRStartTrigger: () => this.startCountdown()
+        });
+      }
+
+      _bindUI() {
+        document.getElementById('btn-play-desktop').addEventListener('click', () => this.startCountdown());
+        document.getElementById('btn-play-again').addEventListener('click', () => this.startCountdown());
+        document.getElementById('btn-hud-restart').addEventListener('click', () => this.startCountdown());
+        document.getElementById('btn-menu-weather').addEventListener('click', () => this.toggleWeather());
+        document.getElementById('btn-hud-weather').addEventListener('click', () => this.toggleWeather());
+        document.getElementById('btn-menu-music').addEventListener('click', () => this.toggleMusic());
+        document.getElementById('btn-hud-music').addEventListener('click', () => this.toggleMusic());
+        document.getElementById('btn-hud-mute').addEventListener('click', () => {
+          this.audio.setMuted(!this.audio.muted);
+          document.getElementById('btn-hud-mute').textContent = this.audio.muted ? 'الصوت: صامت' : 'الصوت: شغال';
+        });
+      }
+
+      toggleWeather() {
+        this.weather.setWeather(!this.weather.isRain, this.track.roadMat);
+        const r = this.weather.isRain;
+        document.getElementById('btn-menu-weather').textContent = r ? '🌧️ الطقس: مطر نهاري (Daylight Rain)' : '☀️ الطقس: نهار مشمس (Daylight)';
+        document.getElementById('btn-hud-weather').textContent = r ? 'الطقس: مطر نهاري (V)' : 'الطقس: مشمس (V)';
+      }
+
+      toggleMusic() {
+        this.audio.setMusicEnabled(!this.audio.musicEnabled);
+        const on = this.audio.musicEnabled;
+        document.getElementById('btn-menu-music').textContent = on ? '🎵 الموسيقى: شغالة (Music ON)' : '🔇 الموسيقى: متوقفة (Music OFF)';
+        document.getElementById('btn-hud-music').textContent = on ? 'الموسيقى: شغالة (M)' : 'الموسيقى: متوقفة (M)';
+      }
+
+      resetRace() {
+        this.physics.reset();
+        this.bestLapTime = Infinity;
+        this.track.setStartLightStage(0);
+        this._syncCarTransform();
+      }
+
+      startCountdown() {
+        this.audio.init();
+        this.resetRace();
+        this.mode = 'COUNTDOWN';
+
+        document.getElementById('menu-overlay').classList.add('hidden');
+        document.getElementById('finish-overlay').classList.add('hidden');
+        if (!this.input.isVRPresenting) document.getElementById('desktop-hud').classList.remove('hidden');
+        this.cockpit.updateVRPanel(false, '', '', '');
+
+        const cdLayer = document.getElementById('countdown-layer');
+        const cdNum = document.getElementById('countdown-num');
+        if (!this.input.isVRPresenting) cdLayer.classList.remove('hidden');
+
+        const steps = ['3', '2', '1', 'GO!'];
+        steps.forEach((txt, i) => {
+          setTimeout(() => {
+            this.track.setStartLightStage(i + 1);
+            if (!this.input.isVRPresenting) {
+              cdNum.textContent = txt;
+              cdNum.classList.remove('countdown-anim');
+              void cdNum.offsetWidth;
+              cdNum.classList.add('countdown-anim');
+            }
+            if (i < 3) {
+              this.audio.playTone(440, 0.14, 'sine', 0.24);
+            } else {
+              this.audio.playTone(880, 0.28, 'triangle', 0.28);
+              this.mode = 'RACING';
+              this.raceStartTime = performance.now();
+              this.lapStartTime = this.raceStartTime;
+              setTimeout(() => cdLayer.classList.add('hidden'), 550);
+            }
+          }, i * 820);
+        });
+      }
+
+      _showToast(msg) {
+        if (this.input.isVRPresenting) return;
+        const box = document.getElementById('toast-box');
+        document.getElementById('toast-text').textContent = msg;
+        box.style.opacity = '1';
+        clearTimeout(this._toastTimer);
+        this._toastTimer = setTimeout(() => { box.style.opacity = '0'; }, 1400);
+      }
+
+      _flashImpactVignette(force) {
+        if (this.input.isVRPresenting) return;
+        const el = document.getElementById('impact-vignette');
+        el.style.opacity = String(Math.min(0.85, force * 0.85));
+        clearTimeout(this._vigTimer);
+        this._vigTimer = setTimeout(() => { el.style.opacity = '0'; }, 140);
+      }
+
+      _formatTime(sec) {
+        if (!isFinite(sec)) return '00:00.0';
+        const m = Math.floor(sec / 60);
+        return `${String(m).padStart(2, '0')}:${(sec % 60).toFixed(1).padStart(4, '0')}`;
+      }
+
+      _finishRace() {
+        this.mode = 'FINISHED';
+        const totalSec = (performance.now() - this.raceStartTime) / 1000;
+        const pos = this.physics.getPosition();
+        this.audio.playFinishFanfare();
+
+        if (this.input.isVRPresenting) {
+          this.cockpit.updateVRPanel(
+            true,
+            `FINISHED — POS ${pos}/4`,
+            `Time: ${this._formatTime(totalSec)}`,
+            'Pull Right Trigger / Press A to Race Again'
+          );
+        } else {
+          document.getElementById('fin-pos').textContent = `${pos} / 4`;
+          document.getElementById('fin-total').textContent = this._formatTime(totalSec);
+          document.getElementById('fin-best').textContent = this._formatTime(this.bestLapTime);
+          document.getElementById('finish-overlay').classList.remove('hidden');
+        }
+      }
+
+      _syncCarTransform() {
+        this.carRoot.position.copy(this.physics.player.pos);
+        this.carRoot.rotation.set(0, this.physics.player.heading, 0);
+        this.cockpit.steeringWheel.rotation.z = this.physics.player.steerAngle * 0.85;
+      }
+
+      _frame() {
+        const now = performance.now();
+        const rawDt = Math.min(0.05, (now - this.lastTime) / 1000);
+        this.lastTime = now;
+
+        // قياس الأداء الفوري FPS / ms
+        this.fpsFrames++;
+        if (now - this.fpsLast >= 400) {
+          const elapsed = now - this.fpsLast;
+          document.getElementById('fps-val').textContent = `${Math.round((this.fpsFrames * 1000) / elapsed)} FPS`;
+          document.getElementById('ms-val').textContent = `${(elapsed / this.fpsFrames).toFixed(1)} ms`;
+          this.fpsFrames = 0;
+          this.fpsLast = now;
+        }
+
+        const controls = this.input.poll(rawDt, this.mode);
+        const isRacing = this.mode === 'RACING';
+
+        this.accumulator += rawDt;
+        let steps = 0;
+        while (this.accumulator >= GameConfig.RACE.FIXED_TIMESTEP && steps < GameConfig.RACE.MAX_SUBSTEPS) {
+          this.physics.step(GameConfig.RACE.FIXED_TIMESTEP, controls, isRacing, {
+            onImpact: (force) => this._flashImpactVignette(force),
+            onCheckpoint: () => {
+              this.audio.playCheckpoint();
+              this._showToast('نقطة تفتيش ✓');
+            },
+            onLapComplete: () => {
+              const tNow = performance.now();
+              const lapSec = (tNow - this.lapStartTime) / 1000;
+              if (lapSec < this.bestLapTime) this.bestLapTime = lapSec;
+              this.lapStartTime = tNow;
+              if (this.physics.player.lap >= GameConfig.RACE.TOTAL_LAPS) {
+                this._finishRace();
+              } else {
+                this.physics.player.lap++;
+                this.physics.player.nextCheckpoint = 1;
+                this.audio.playCheckpoint();
+                this._showToast(`اللفة ${this.physics.player.lap} من ${GameConfig.RACE.TOTAL_LAPS}`);
+              }
+            }
+          });
+          this.accumulator -= GameConfig.RACE.FIXED_TIMESTEP;
+          steps++;
+        }
+
+        this._syncCarTransform();
+        this.collisions.updateSparks(rawDt);
+        this.weather.update(rawDt, this.physics.player.pos, this.physics.player.heading, this.physics.player.speed);
+        this.cockpit.updateWipers(rawDt, this.weather.isRain);
+
+        this.audio.updateContinuous({
+          rpmNorm: this.physics.player.rpmNorm,
+          gear: this.physics.player.gear,
+          isBoosting: this.physics.player.isBoosting,
+          scrubIntensity: this.physics.player.scrubIntensity,
+          isRaining: this.weather.isRain,
+          active: isRacing
+        });
+
+        // تحديث شاشة العداد والخريطة المصغرة بمعدل 30Hz (خفيف جداً وحاد)
+        this.hudTimer += rawDt;
+        if (this.hudTimer >= 0.033) {
+          this.hudTimer = 0;
+          const lapSec = isRacing ? (now - this.lapStartTime) / 1000 : 0;
+          this.cockpit.updateHUD({
+            speedKmh: Math.abs(this.physics.player.speed) * 3.6,
+            gear: this.physics.player.gear,
+            rpmNorm: this.physics.player.rpmNorm,
+            lap: this.physics.player.lap,
+            position: this.physics.getPosition(),
+            nitro: this.physics.player.nitro,
+            lapTimeSec: lapSec,
+            trackSamples: this.track.samples,
+            bounds: this.track.minimapBounds,
+            playerPos: this.physics.player.pos,
+            rivals: this.physics.rivals
+          });
+        }
+
+        this.renderer.render(this.scene, this.camera);
+      }
+    }
+
+    window.onload = () => {
+      new GameApplication();
+    };
+  </script>
+</body>
+</html>
